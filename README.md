@@ -7,6 +7,7 @@ Local-first German study companion (A1.1–B2.2) with trilingual DE/EN/VI annota
 - **`backend/`** — Python 3.13 + FastAPI + SQLite (`uv`), served at `http://127.0.0.1:8765`. Provides REST API, German `[der/die/das]` tagger, SM-2 exercise engine, exams, macOS `say -v Anna` TTS, and static frontend serving when built.
 - **`frontend/`** — Vite + React 19 + TypeScript + Tailwind CSS v4. Supports full studio view and compact popup mode (`/?mode=popup`).
 - **`macos-daemon/`** — Native Swift 6 menu-bar & background daemon (`DeutschCompanionCore` + `DeutschCompanionDaemon`). Shows rotating `[der/die/das]` vocabulary in the menu bar and optional click-through corner HUD pill, stays quiet during games and non-browser fullscreen apps, and triggers micro-practice popups after games, screen unlocks, or 20-minute browser sessions.
+- **`extension/`** — Brave / Chromium Manifest V3 YouTube extension (`extension/dist/`). Overlays 3-language parallel subtitles (DE with `[der/die/das]` noun badges & grammar highlights, VI, EN) in an isolated Shadow DOM container with click-to-inspect word popovers, Anna TTS playback, and 1-click Save to Study Deck.
 
 ## Quick Start (Foreground Dev)
 
@@ -38,6 +39,16 @@ Unload and remove both LaunchAgents:
 
 Logs are written to `/tmp/deutschcompanion-engine.{out,err}.log` and `/tmp/deutschcompanion-daemon.{out,err}.log`.
 
+## Load Brave YouTube Extension
+
+```bash
+cd extension && npm install && npm run build
+```
+
+1. Open `brave://extensions` in Brave and enable **Developer mode**.
+2. Click **Load unpacked** and select `extension/dist/`.
+3. Open any German YouTube video with the Local Brain running (`http://127.0.0.1:8765`). Shortcuts: `Alt+D` toggle overlay, `Alt+A` toggle all `[der/die/das]` badges, `Alt+←` replay current cue.
+
 ## Verification Commands
 
 ```bash
@@ -46,6 +57,9 @@ cd backend && uv run pytest -q --tb=short --no-header
 
 # Frontend
 cd frontend && npx --no-install vitest run && npm run build
+
+# Brave Extension
+cd extension && npx --no-install vitest run && npm run build
 
 # macOS Daemon
 cd macos-daemon && swift test && swift build -c release

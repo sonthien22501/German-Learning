@@ -4,7 +4,8 @@
 - **Local Brain (`backend/`)**: Python 3.13 + FastAPI + SQLite (`deutsch_companion.db`), managed via `uv`, port `127.0.0.1:8765`. Serves REST API + built frontend static bundle (`frontend/dist`) when present. Hybrid AI: local German `[der/die/das]` tagger + local Whisper/phonetic scorer + native macOS `say -v Anna` TTS (`ffmpeg` → WAV) + optional Gemini API (`GEMINI_API_KEY`) for dynamic exercise variants & DE/EN/VI explanations.
 - **Study & Exam Web UI (`frontend/`)**: Vite + React 19 + TypeScript + Tailwind CSS v4 (Surface Mode: **Operate**). Supports full studio view + compact popup view (`/?mode=popup`).
 - **macOS Game-Aware Daemon (`macos-daemon/`)**: Native Swift 6 (`swift build -c release`), `NSStatusItem` menu-bar word ticker, fullscreen/game detector (`NSWorkspace` + `CGWindowListCopyWindowInfo`), click-through corner HUD pill, `WKWebView` popup window, and `launchd` (`KeepAlive: true`) auto-relaunch.
-- **Future Milestones**: `extension/` (Milestone 2: Brave YouTube 3-language DE/VI/EN parallel subtitles + `[der/die/das]` & grammar highlights), PDF Ingestor (Milestone 3: `A1.1.pdf`–`B1.2.pdf` + `Grammatikaktiv.pdf`).
+- **Brave YouTube Extension (`extension/`)**: Manifest V3 TypeScript + Vite extension (`extension/dist/` loadable unpacked in `brave://extensions`). Overlays 3-language DE/VI/EN parallel subtitles inside `#movie_player` Shadow DOM with `[der/die/das]` noun badges, grammar highlights, click-to-inspect word popover, Anna TTS, and 1-click Save to Study Deck.
+- **Future Milestones**: PDF Ingestor (Milestone 3: `A1.1.pdf`–`B1.2.pdf` + `Grammatikaktiv.pdf`).
 
 ## Exact Commands (Silent-On-Success Convention)
 - **Backend tests**: `cd backend && uv run pytest -q --tb=short --no-header`
@@ -15,6 +16,9 @@
 - **Frontend format**: `cd frontend && npx --no-install prettier --write src/`
 - **Swift daemon tests**: `cd macos-daemon && swift test`
 - **Swift daemon build**: `cd macos-daemon && swift build -c release`
+- **Extension tests**: `cd extension && npx --no-install vitest run`
+- **Extension typecheck/build**: `cd extension && npx --no-install -p typescript tsc --noEmit --pretty false && npm run build`
+- **Extension format**: `cd extension && npx --no-install prettier --write src/ tests/`
 
 ## Directory Map
 ```
@@ -32,13 +36,25 @@ deutsch-companion/
 │   │       ├── exercise_engine.py # Unlimited anti-repeat (<3) SM-2 exercise generator
 │   │       ├── exam_service.py    # Revision, Mock Exam & Limit-Test (skip-ahead >=80%)
 │   │       ├── pronunciation.py   # Whisper/phonetic diff scorer + macOS Anna TTS
-│   │       └── gemini_client.py   # Optional Gemini API dynamic variants (offline fallback)
+│   │       ├── subtitle_service.py # SQLite-cached 3-lang subtitle enrichment & vocab save
+│   │       └── gemini_client.py   # Optional Gemini API dynamic variants & batch translation
 │   └── tests/
 ├── frontend/
 │   ├── src/
 │   │   ├── api/client.ts        # Typed fetch client for 127.0.0.1:8765/api/*
 │   │   ├── components/          # GermanAnnotatedText, ExerciseCard, SpeakingLab, Nav
 │   │   └── pages/               # PracticeArena, Roadmap, ExamCenter, PopupMode
+├── extension/
+│   ├── manifest.json            # Brave/Chromium Manifest V3 config
+│   ├── scripts/build.mjs        # Self-contained MV3 bundle -> extension/dist/
+│   ├── src/
+│   │   ├── types.ts             # Shared contracts + localhost-only URL guard
+│   │   ├── youtube/captionExtractor.ts # json3/XML parser + parallel DE/VI/EN aligner
+│   │   ├── background/serviceWorker.ts # Local Brain proxy, LRU cache & TTS bridge
+│   │   ├── overlay/SubtitleOverlay.ts  # Shadow DOM 3-lang overlay + word inspector
+│   │   ├── content/             # YouTube SPA controller, auto-pause, live fallback
+│   │   └── popup/               # Toolbar popup UI & settings
+│   └── tests/
 └── macos-daemon/
     ├── Package.swift
     ├── Sources/DeutschCompanionCore/  # GameDetector, TriggerEngine, ApiClient (testable)
@@ -61,10 +77,12 @@ deutsch-companion/
 - `GET /api/daemon/ticker` -> `{vocab_id, article, lemma, plural, en, vi, stage, example_de, example_en, example_vi}`
 - `POST /api/daemon/snooze` `{minutes, words_completed}` -> `{snoozed_until, accepted, required_words}`
 - `GET /api/stats` -> `{today_completed, total_completed, mastered_concepts, total_concepts, active_stage, weak_concepts: [...]}`
+- `POST /api/subtitles/enrich` `{video_id?, cues: [{index, start_ms, end_ms, text_de, text_en?, text_vi?}], include_translations?}` (max 100 cues) -> `{video_id, gemini_enabled, cues: [{..., translation_source, tokens: [...]}]}`
+- `POST /api/vocab/save` `{lemma, article, plural?, en, vi, stage_code?, example_de?, example_en?, example_vi?}` -> `{vocab_id, already_saved, stage_code, lemma, article, plural, en, vi, example_de, example_en, example_vi}`
 
 ## Milestone Progress Checklist
 - [x] **M1.1**: Local Python Backend Brain (`backend/`) — A1.1–B2.2, `[der/die/das]` tagger, anti-repeat engine, exams, pronunciation, TTS
 - [x] **M1.2**: Study, Speaking & Exam Web UI (`frontend/`) — Operate mode, trilingual DE/EN/VI, popup mode, UI verification gates
 - [x] **M1.3**: Native Swift macOS Daemon (`macos-daemon/`) — Game-aware triggers, menu-bar ticker, corner HUD, `launchd` install scripts
-- [ ] **M2**: Brave YouTube 3-Language Parallel Subtitles Extension (`extension/`)
+- [x] **M2**: Brave YouTube 3-Language Parallel Subtitles Extension (`extension/`) + Backend Subtitle Enrichment & Vocab Save API
 - [ ] **M3**: PDF Textbook Ingestor (`A1.1.pdf`–`B1.2.pdf`, `Grammatikaktiv.pdf` — page-by-page zero-skip ledger)
