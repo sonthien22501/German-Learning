@@ -23,6 +23,7 @@ from app.services.pronunciation import (
     synthesize_german_tts,
     whisper_available,
 )
+from app.services.subtitle_service import enrich_subtitles, save_vocab_item
 
 DEFAULT_DB_PATH = Path.home() / ".local" / "share" / "deutsch-companion" / "deutsch_companion.db"
 REQUIRED_SNOOZE_WORDS = 3
@@ -59,7 +60,8 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|chrome-extension://.+)$",
+    # shortcut: chrome-extension://.+ allows local unpacked dev extensions whose IDs vary per machine; pin to chrome-extension://<store-id> once published
+    allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|chrome-extension://.+|https://www\.youtube\.com)$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -95,6 +97,33 @@ class ExamSubmitRequest(BaseModel):
 class SnoozeRequest(BaseModel):
     minutes: int = Field(default=30, ge=1, le=240)
     words_completed: int = Field(default=0, ge=0)
+
+
+class SubtitleCueInput(BaseModel):
+    index: int = 0
+    start_ms: int = 0
+    end_ms: int = 0
+    text_de: str = ""
+    text_en: str = ""
+    text_vi: str = ""
+
+
+class SubtitleEnrichRequest(BaseModel):
+    video_id: str | None = None
+    include_translations: bool = True
+    cues: list[SubtitleCueInput] = Field(..., max_length=100)
+
+
+class SaveVocabRequest(BaseModel):
+    lemma: str
+    article: str = ""
+    plural: str = ""
+    en: str = ""
+    vi: str = ""
+    example_de: str = ""
+    example_en: str = ""
+    example_vi: str = ""
+    stage_code: str | None = None
 
 
 @app.get("/api/health")
@@ -176,6 +205,32 @@ def api_stage_curriculum(code: str) -> dict[str, Any]:
 def api_annotate(payload: AnnotateRequest) -> dict[str, Any]:
     with _open_db() as conn:
         return annotate_german_text(payload.text, conn=conn)
+
+
+@app.post("/api/subtitles/enrich")
+def api_subtitles_enrich(payload: SubtitleEnrichRequest) -> dict[str, Any]:
+    gemini = GeminiClient()
+    with _open_db() as conn:
+        result = enrich_subtitles(
+            conn,
+            cues=[cue.model_dump() for cue in payload.cues],
+            gemini=gemini,
+            include_translations=payload.include_translations,
+        )
+    return {
+        "video_id": payload.video_id,
+        "gemini_enabled": result["gemini_enabled"],
+        "cues": result["cues"],
+    }
+
+
+@app.post("/api/vocab/save")
+def api_vocab_save(payload: SaveVocabRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return save_vocab_item(conn, payload.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/exercises/next")

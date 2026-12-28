@@ -87,6 +87,62 @@ class GeminiClient:
         except Exception:
             return None
 
+    def translate_subtitles_batch(self, lines: list[str]) -> dict[str, dict[str, str]] | None:
+        if not self.is_enabled() or not lines:
+            return None
+
+        unique_lines = list(dict.fromkeys(line.strip() for line in lines if line and line.strip()))
+        if not unique_lines:
+            return None
+
+        results: dict[str, dict[str, str]] = {}
+        chunk_size = 25
+        for start in range(0, len(unique_lines), chunk_size):
+            chunk = unique_lines[start : start + chunk_size]
+            prompt = (
+                "Translate each German subtitle line into natural English (en) and Vietnamese (vi). "
+                "Return strict JSON only (no markdown) with exact schema: "
+                '{"translations": [{"de": "<exact input line>", "en": "...", "vi": "..."}]}. '
+                "Preserve the exact 'de' string for every input line.\n"
+                f"Lines:\n{json.dumps(chunk, ensure_ascii=False)}"
+            )
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+            }
+            try:
+                resp = httpx.post(
+                    self._endpoint(),
+                    params={"key": self._api_key},
+                    json=payload,
+                    timeout=15.0,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                text = body["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = self._extract_json_object(text)
+                if not parsed or not isinstance(parsed.get("translations"), list):
+                    continue
+                for entry in parsed["translations"]:
+                    if not isinstance(entry, dict):
+                        continue
+                    de = entry.get("de")
+                    en = entry.get("en")
+                    vi = entry.get("vi")
+                    if (
+                        isinstance(de, str)
+                        and isinstance(en, str)
+                        and isinstance(vi, str)
+                        and de.strip()
+                        and en.strip()
+                        and vi.strip()
+                    ):
+                        results[de.strip()] = {"en": en.strip(), "vi": vi.strip()}
+            except Exception:
+                continue
+
+        return results or None
+
     def transcribe_audio(self, audio_bytes: bytes, mime_type: str = "audio/webm") -> str | None:
         if not self.is_enabled() or not audio_bytes:
             return None

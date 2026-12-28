@@ -1,0 +1,476 @@
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from app.nlp.german_tagger import annotate_german_text
+from app.services.gemini_client import GeminiClient
+
+VALID_ARTICLES = {"der", "die", "das", ""}
+
+# Compact high-frequency function-word & common-verb gloss map for offline fallback.
+# shortcut: word-by-word gloss map is a rough offline fallback; rely on Gemini batch translation or YouTube tracks for idiomatic sentences.
+_OFFLINE_GLOSS_WORDS: dict[str, tuple[str, str]] = {
+    "ich": ("I", "tôi"),
+    "du": ("you", "bạn"),
+    "er": ("he", "anh ấy"),
+    "sie": ("she/they", "cô ấy/họ"),
+    "es": ("it", "nó"),
+    "wir": ("we", "chúng tôi"),
+    "ihr": ("you all", "các bạn"),
+    "mich": ("me", "tôi"),
+    "dich": ("you", "bạn"),
+    "mir": ("to me", "cho tôi"),
+    "dir": ("to you", "cho bạn"),
+    "sich": ("oneself", "tự"),
+    "uns": ("us", "chúng tôi"),
+    "der": ("the", "cái/người"),
+    "die": ("the", "cái/người"),
+    "das": ("the", "cái"),
+    "den": ("the", "cái"),
+    "dem": ("the", "cái"),
+    "des": ("of the", "của"),
+    "ein": ("a", "một"),
+    "eine": ("a", "một"),
+    "einen": ("a", "một"),
+    "einem": ("a", "một"),
+    "einer": ("a", "một"),
+    "kein": ("no/not a", "không có"),
+    "keine": ("no/not a", "không có"),
+    "keinen": ("no/not a", "không có"),
+    "mein": ("my", "của tôi"),
+    "meine": ("my", "của tôi"),
+    "dein": ("your", "của bạn"),
+    "deine": ("your", "của bạn"),
+    "sein": ("be/his", "là/của anh ấy"),
+    "ist": ("is", "là"),
+    "bin": ("am", "là"),
+    "bist": ("are", "là"),
+    "sind": ("are", "là"),
+    "seid": ("are", "là"),
+    "war": ("was", "đã là"),
+    "waren": ("were", "đã là"),
+    "haben": ("have", "có"),
+    "habe": ("have", "có"),
+    "hast": ("have", "có"),
+    "hat": ("has", "có"),
+    "hatte": ("had", "đã có"),
+    "nicht": ("not", "không"),
+    "und": ("and", "và"),
+    "oder": ("or", "hoặc"),
+    "aber": ("but", "nhưng"),
+    "denn": ("because", "vì"),
+    "weil": ("because", "bởi vì"),
+    "dass": ("that", "rằng"),
+    "wenn": ("if/when", "nếu/khi"),
+    "als": ("when/than", "khi/hơn"),
+    "obwohl": ("although", "mặc dù"),
+    "am": ("at the", "tại"),
+    "im": ("in the", "trong"),
+    "in": ("in", "trong"),
+    "an": ("at/on", "ở/trên"),
+    "auf": ("on", "trên"),
+    "für": ("for", "cho"),
+    "mit": ("with", "với"),
+    "ohne": ("without", "không có"),
+    "von": ("from/of", "từ/của"),
+    "zu": ("to", "đến"),
+    "zum": ("to the", "đến"),
+    "zur": ("to the", "đến"),
+    "aus": ("from/out", "từ/ra"),
+    "bei": ("at/near", "tại/gần"),
+    "nach": ("after/to", "sau/đến"),
+    "über": ("about/over", "về/trên"),
+    "unter": ("under", "dưới"),
+    "vor": ("before/in front of", "trước"),
+    "zwischen": ("between", "giữa"),
+    "ja": ("yes", "có"),
+    "nein": ("no", "không"),
+    "auch": ("also", "cũng"),
+    "nur": ("only", "chỉ"),
+    "noch": ("still", "vẫn"),
+    "schon": ("already", "đã"),
+    "sehr": ("very", "rất"),
+    "gut": ("good", "tốt"),
+    "schlecht": ("bad", "tệ"),
+    "schön": ("beautiful", "đẹp"),
+    "groß": ("big", "lớn"),
+    "klein": ("small", "nhỏ"),
+    "neu": ("new", "mới"),
+    "alt": ("old", "cũ"),
+    "heute": ("today", "hôm nay"),
+    "morgen": ("tomorrow", "ngày mai"),
+    "gestern": ("yesterday", "hôm qua"),
+    "jetzt": ("now", "bây giờ"),
+    "hier": ("here", "ở đây"),
+    "dort": ("there", "ở đó"),
+    "was": ("what", "cái gì"),
+    "wer": ("who", "ai"),
+    "wo": ("where", "ở đâu"),
+    "wie": ("how", "như thế nào"),
+    "warum": ("why", "tại sao"),
+    "wann": ("when", "khi nào"),
+    "bitte": ("please", "làm ơn"),
+    "danke": ("thanks", "cảm ơn"),
+    "hallo": ("hello", "xin chào"),
+    "trinke": ("drink", "uống"),
+    "trinken": ("drink", "uống"),
+    "trinkt": ("drinks", "uống"),
+    "esse": ("eat", "ăn"),
+    "essen": ("eat", "ăn"),
+    "lerne": ("learn", "học"),
+    "lernen": ("learn", "học"),
+    "lernt": ("learns", "học"),
+    "spreche": ("speak", "nói"),
+    "sprechen": ("speak", "nói"),
+    "spricht": ("speaks", "nói"),
+    "gehe": ("go", "đi"),
+    "gehen": ("go", "đi"),
+    "geht": ("goes", "đi"),
+    "komme": ("come", "đến"),
+    "kommen": ("come", "đến"),
+    "kommt": ("comes", "đến"),
+    "mache": ("do/make", "làm"),
+    "machen": ("do/make", "làm"),
+    "macht": ("does/makes", "làm"),
+    "sehe": ("see", "thấy"),
+    "sehen": ("see", "thấy"),
+    "höre": ("hear", "nghe"),
+    "hören": ("hear", "nghe"),
+    "kann": ("can", "có thể"),
+    "kannst": ("can", "có thể"),
+    "können": ("can", "có thể"),
+    "muss": ("must", "phải"),
+    "müssen": ("must", "phải"),
+    "will": ("want", "muốn"),
+    "wollen": ("want", "muốn"),
+    "möchte": ("would like", "muốn"),
+    "hilft": ("helps", "giúp"),
+    "helfen": ("help", "giúp"),
+}
+
+_PUNCT_ATTACH = {".", ",", "!", "?", ";", ":"}
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _hash_de(text: str) -> str:
+    normalized = " ".join(text.split()).lower()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _first_sense(value: str) -> str:
+    return value.split("/")[0].strip() if value else ""
+
+
+def _join_gloss(parts: list[str]) -> str:
+    out: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        if part in _PUNCT_ATTACH and out:
+            out[-1] = out[-1] + part
+        else:
+            out.append(part)
+    return " ".join(out)
+
+
+def _build_offline_gloss(tokens: list[dict[str, Any]]) -> tuple[str, str]:
+    en_parts: list[str] = []
+    vi_parts: list[str] = []
+    for tok in tokens:
+        raw = str(tok.get("text", "")).strip()
+        if not raw:
+            continue
+        tok_en = _first_sense(str(tok.get("en", "")))
+        tok_vi = _first_sense(str(tok.get("vi", "")))
+        if not tok_en or not tok_vi:
+            mapped = _OFFLINE_GLOSS_WORDS.get(raw.lower())
+            if mapped:
+                tok_en = tok_en or _first_sense(mapped[0])
+                tok_vi = tok_vi or _first_sense(mapped[1])
+        en_parts.append(tok_en or raw)
+        vi_parts.append(tok_vi or raw)
+    return _join_gloss(en_parts), _join_gloss(vi_parts)
+
+
+def _fetch_cache_rows(conn: sqlite3.Connection, hashes: list[str]) -> dict[str, sqlite3.Row]:
+    if not hashes:
+        return {}
+    unique = list(dict.fromkeys(hashes))
+    placeholders = ",".join("?" for _ in unique)
+    rows = conn.execute(
+        f"SELECT text_hash, text_de, text_en, text_vi, source FROM subtitle_cache WHERE text_hash IN ({placeholders})",
+        unique,
+    ).fetchall()
+    return {row["text_hash"]: row for row in rows}
+
+
+def enrich_subtitles(
+    conn: sqlite3.Connection,
+    cues: list[dict[str, Any]],
+    gemini: GeminiClient | None = None,
+    include_translations: bool = True,
+) -> dict[str, Any]:
+    client = gemini if gemini is not None else GeminiClient()
+    gemini_enabled = client.is_enabled()
+
+    prepared: list[dict[str, Any]] = []
+    hashes_to_lookup: list[str] = []
+
+    for cue in cues:
+        text_de = str(cue.get("text_de", "")).strip()
+        caller_en = str(cue.get("text_en") or "").strip()
+        caller_vi = str(cue.get("text_vi") or "").strip()
+        entry: dict[str, Any] = {
+            "index": int(cue.get("index", len(prepared))),
+            "start_ms": int(cue.get("start_ms", 0)),
+            "end_ms": int(cue.get("end_ms", 0)),
+            "text_de": text_de,
+            "caller_en": caller_en,
+            "caller_vi": caller_vi,
+            "text_hash": _hash_de(text_de) if text_de else "",
+            "tokens": annotate_german_text(text_de, conn=conn)["tokens"] if text_de else [],
+        }
+        prepared.append(entry)
+        if include_translations and text_de and not (caller_en and caller_vi):
+            hashes_to_lookup.append(entry["text_hash"])
+
+    cache_rows = _fetch_cache_rows(conn, hashes_to_lookup)
+    resolved: dict[str, tuple[str, str, str]] = {}  # hash -> (en, vi, source_label)
+    missing_by_hash: dict[str, str] = {}
+
+    for entry in prepared:
+        h = entry["text_hash"]
+        if not include_translations or not h or (entry["caller_en"] and entry["caller_vi"]):
+            continue
+        if h in resolved or h in missing_by_hash:
+            continue
+        cached = cache_rows.get(h)
+        if cached is not None:
+            cached_src = cached["source"]
+            cached_en = cached["text_en"]
+            cached_vi = cached["text_vi"]
+            usable = (cached_src != "offline_gloss" or not gemini_enabled) and bool(
+                cached_en or cached_vi
+            )
+            if usable:
+                label = "cache" if cached_src in ("gemini", "youtube") else "offline_gloss"
+                resolved[h] = (cached_en, cached_vi, label)
+                continue
+        missing_by_hash[h] = entry["text_de"]
+
+    now = _iso_now()
+    db_dirty = False
+
+    if missing_by_hash and gemini_enabled:
+        batch_lines = list(dict.fromkeys(missing_by_hash.values()))
+        translated = client.translate_subtitles_batch(batch_lines) or {}
+        for h, text_de in list(missing_by_hash.items()):
+            tr = translated.get(text_de)
+            if tr and tr.get("en") and tr.get("vi"):
+                en_val = tr["en"].strip()
+                vi_val = tr["vi"].strip()
+                conn.execute(
+                    """
+                    INSERT INTO subtitle_cache (text_hash, text_de, text_en, text_vi, source, updated_at)
+                    VALUES (?, ?, ?, ?, 'gemini', ?)
+                    ON CONFLICT(text_hash) DO UPDATE SET
+                        text_de = excluded.text_de,
+                        text_en = excluded.text_en,
+                        text_vi = excluded.text_vi,
+                        source = 'gemini',
+                        updated_at = excluded.updated_at
+                    """,
+                    (h, text_de, en_val, vi_val, now),
+                )
+                resolved[h] = (en_val, vi_val, "gemini")
+                del missing_by_hash[h]
+                db_dirty = True
+
+    if missing_by_hash:
+        tokens_by_hash = {e["text_hash"]: e["tokens"] for e in prepared if e["text_hash"]}
+        for h, text_de in missing_by_hash.items():
+            gloss_en, gloss_vi = _build_offline_gloss(tokens_by_hash.get(h, []))
+            conn.execute(
+                """
+                INSERT INTO subtitle_cache (text_hash, text_de, text_en, text_vi, source, updated_at)
+                VALUES (?, ?, ?, ?, 'offline_gloss', ?)
+                ON CONFLICT(text_hash) DO UPDATE SET
+                    text_en = excluded.text_en,
+                    text_vi = excluded.text_vi,
+                    updated_at = excluded.updated_at
+                WHERE subtitle_cache.source = 'offline_gloss'
+                """,
+                (h, text_de, gloss_en, gloss_vi, now),
+            )
+            resolved[h] = (gloss_en, gloss_vi, "offline_gloss")
+            db_dirty = True
+
+    if db_dirty:
+        conn.commit()
+
+    out_cues: list[dict[str, Any]] = []
+    for entry in prepared:
+        text_de = entry["text_de"]
+        caller_en = entry["caller_en"]
+        caller_vi = entry["caller_vi"]
+        h = entry["text_hash"]
+
+        if not text_de:
+            out_en = ""
+            out_vi = ""
+            source = "none"
+        elif not include_translations:
+            out_en = caller_en
+            out_vi = caller_vi
+            source = "youtube" if (caller_en and caller_vi) else "none"
+        elif caller_en and caller_vi:
+            out_en = caller_en
+            out_vi = caller_vi
+            source = "youtube"
+        else:
+            fill_en, fill_vi, fill_src = resolved.get(h, ("", "", "none"))
+            if caller_en or caller_vi:
+                out_en = caller_en or fill_en
+                out_vi = caller_vi or fill_vi
+                source = "mixed"
+            else:
+                out_en = fill_en
+                out_vi = fill_vi
+                source = fill_src
+
+        out_cues.append(
+            {
+                "index": entry["index"],
+                "start_ms": entry["start_ms"],
+                "end_ms": entry["end_ms"],
+                "text_de": text_de,
+                "text_en": out_en,
+                "text_vi": out_vi,
+                "translation_source": source,
+                "tokens": entry["tokens"],
+            }
+        )
+
+    return {
+        "gemini_enabled": gemini_enabled,
+        "cues": out_cues,
+    }
+
+
+def save_vocab_item(conn: sqlite3.Connection, payload: dict[str, Any]) -> dict[str, Any]:
+    lemma = str(payload.get("lemma") or "").strip()
+    if not lemma:
+        raise ValueError("lemma must not be empty")
+
+    article = str(payload.get("article") or "").strip().lower()
+    if article not in VALID_ARTICLES:
+        raise ValueError("article must be one of: der, die, das, or empty")
+
+    stage_code_raw = str(payload.get("stage_code") or "").strip()
+    if stage_code_raw:
+        stage_row = conn.execute(
+            "SELECT code FROM stages WHERE code = ?", (stage_code_raw,)
+        ).fetchone()
+        if stage_row is None:
+            raise ValueError(f"Unknown stage_code: {stage_code_raw!r}")
+        stage_code = str(stage_row["code"])
+    else:
+        active_row = conn.execute(
+            "SELECT code FROM stages WHERE unlocked = 1 ORDER BY order_index DESC LIMIT 1"
+        ).fetchone()
+        stage_code = str(active_row["code"]) if active_row is not None else "A1.1"
+
+    now = _iso_now()
+    existing = conn.execute(
+        """
+        SELECT id, stage_code, lemma, article, plural, en, vi, example_de, example_en, example_vi
+        FROM vocab_items
+        WHERE lower(lemma) = lower(?) AND coalesce(article, '') = ?
+        LIMIT 1
+        """,
+        (lemma, article),
+    ).fetchone()
+
+    if existing is not None:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO user_vocab_mastery (vocab_id, next_review_at)
+            VALUES (?, ?)
+            """,
+            (existing["id"], now),
+        )
+        conn.commit()
+        return {
+            "vocab_id": existing["id"],
+            "already_saved": True,
+            "stage_code": existing["stage_code"],
+            "lemma": existing["lemma"],
+            "article": existing["article"] or "",
+            "plural": existing["plural"] or "",
+            "en": existing["en"] or "",
+            "vi": existing["vi"] or "",
+            "example_de": existing["example_de"] or "",
+            "example_en": existing["example_en"] or "",
+            "example_vi": existing["example_vi"] or "",
+        }
+
+    vocab_id = f"yt_{uuid.uuid4().hex[:10]}"
+    pos = "noun" if article else "word"
+    plural = str(payload.get("plural") or "").strip()
+    en = str(payload.get("en") or "").strip()
+    vi = str(payload.get("vi") or "").strip()
+    example_de = str(payload.get("example_de") or "").strip()
+    example_en = str(payload.get("example_en") or "").strip()
+    example_vi = str(payload.get("example_vi") or "").strip()
+
+    conn.execute(
+        """
+        INSERT INTO vocab_items (
+            id, stage_code, lemma, article, plural, pos,
+            en, vi, example_de, example_en, example_vi
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            vocab_id,
+            stage_code,
+            lemma,
+            article or None,
+            plural,
+            pos,
+            en,
+            vi,
+            example_de,
+            example_en,
+            example_vi,
+        ),
+    )
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO user_vocab_mastery (vocab_id, next_review_at)
+        VALUES (?, ?)
+        """,
+        (vocab_id, now),
+    )
+    conn.commit()
+
+    return {
+        "vocab_id": vocab_id,
+        "already_saved": False,
+        "stage_code": stage_code,
+        "lemma": lemma,
+        "article": article,
+        "plural": plural,
+        "en": en,
+        "vi": vi,
+        "example_de": example_de,
+        "example_en": example_en,
+        "example_vi": example_vi,
+    }
