@@ -63,8 +63,8 @@ deutsch-companion/
 - `GET /api/stats` -> `{today_completed, total_completed, mastered_concepts, total_concepts, active_stage, weak_concepts: [...]}`
 
 ## Milestone Progress Checklist
-- [ ] **M1.1**: Local Python Backend Brain (`backend/`) — A1.1–B2.2, `[der/die/das]` tagger, anti-repeat engine, exams, pronunciation, TTS
-- [ ] **M1.2**: Study, Speaking & Exam Web UI (`frontend/`) — Operate mode, trilingual DE/EN/VI, popup mode, UI verification gates
-- [ ] **M1.3**: Native Swift macOS Daemon (`macos-daemon/`) — Game-aware triggers, menu-bar ticker, corner HUD, `launchd` install scripts
+- [x] **M1.1**: Local Python Backend Brain (`backend/`) — A1.1–B2.2, `[der/die/das]` tagger, anti-repeat engine, exams, pronunciation, TTS
+- [x] **M1.2**: Study, Speaking & Exam Web UI (`frontend/`) — Operate mode, trilingual DE/EN/VI, popup mode, UI verification gates
+- [x] **M1.3**: Native Swift macOS Daemon (`macos-daemon/`) — Game-aware triggers, menu-bar ticker, corner HUD, `launchd` install scripts
 - [ ] **M2**: Brave YouTube 3-Language Parallel Subtitles Extension (`extension/`)
-- [ ] **M3**: PDF Textbook Ingestor (`A1.1.pdf`–`B1.2.pdf`, `Grammatikaktiv.pdf`)
+- [ ] **M3**: PDF Textbook Ingestor (`A1.1.pdf`–`B1.2.pdf`, `Grammatikaktiv.pdf` — page-by-page zero-skip ledger)
