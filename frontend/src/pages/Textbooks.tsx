@@ -331,17 +331,20 @@ export function Textbooks({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
+      <div className="flex flex-wrap items-start justify-between gap-4 lg:flex-nowrap">
+        <div className="min-w-0 flex-1 space-y-1">
           <h1 className="text-type-heading font-semibold">Textbook library</h1>
-          <p className="text-type-body m-0" style={{ color: "var(--muted)" }}>
+          <p
+            className="text-type-body m-0 max-w-xl"
+            style={{ color: "var(--muted)" }}
+          >
             Track every PDF page, run offline or Gemini batch extraction, and
             inspect generated concepts and vocabulary.
           </p>
         </div>
 
         {books.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 lg:shrink-0">
             <div
               className="flex flex-wrap items-center gap-x-4 gap-y-1 text-type-sm tabular-nums"
               style={{ color: "var(--muted)" }}
@@ -368,10 +371,10 @@ export function Textbooks({
             </div>
 
             <button
+              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
               type="button"
               onClick={() => void handleScan()}
               disabled={isBusy}
-              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
             >
               <RefreshCw
                 className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`}
@@ -430,10 +433,10 @@ export function Textbooks({
             </p>
           </div>
           <button
+            className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
             type="button"
             onClick={() => void handleScan()}
             disabled={scanning}
-            className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
           >
             <RefreshCw
               className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`}
@@ -454,10 +457,10 @@ export function Textbooks({
               return (
                 <button
                   key={book.book_id}
+                  className="ui-transition flex w-full shrink-0 cursor-pointer flex-col gap-3 whitespace-nowrap rounded-xl border p-4 text-left"
                   type="button"
                   onClick={() => handleSelectBook(book.book_id)}
                   aria-pressed={isSelected}
-                  className="ui-transition flex w-full cursor-pointer flex-col gap-3 rounded-xl border p-4 text-left"
                   style={{
                     backgroundColor: isSelected
                       ? "var(--surface-subtle)"
@@ -465,7 +468,7 @@ export function Textbooks({
                     borderColor: isSelected ? "var(--accent)" : "var(--border)",
                   }}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex w-full items-start justify-between gap-2 whitespace-normal">
                     <span
                       className="font-display text-type-body font-semibold"
                       style={{ color: "var(--text)" }}
@@ -621,10 +624,10 @@ export function Textbooks({
                 <div className="flex flex-wrap items-center gap-2">
                   {selectedBook.failed_pages > 0 && (
                     <button
+                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
                       type="button"
                       onClick={() => void handleIngest(true)}
                       disabled={isBusy}
-                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <span>
                         {ingestingMode === "retry"
@@ -635,10 +638,10 @@ export function Textbooks({
                   )}
 
                   <button
+                    className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
                     type="button"
                     onClick={() => void handleIngest(false)}
                     disabled={isBusy}
-                    className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <span>
                       {ingestingMode === "batch"
@@ -700,11 +703,13 @@ export function Textbooks({
                             color: "var(--muted)",
                           }}
                         >
-                          <th className="py-2.5 pr-3 font-medium">Page</th>
+                          <th className="py-2.5 pr-3 pl-2 font-medium">Page</th>
                           <th className="py-2.5 pr-3 font-medium">Status</th>
                           <th className="py-2.5 pr-3 font-medium">Stage</th>
-                          <th className="py-2.5 pr-3 font-medium">Chapter</th>
-                          <th className="py-2.5 text-right font-medium">
+                          <th className="hidden py-2.5 pr-3 font-medium sm:table-cell">
+                            Chapter
+                          </th>
+                          <th className="py-2.5 pr-2 text-right font-medium">
                             Extracted
                           </th>
                         </tr>
@@ -750,8 +755,9 @@ export function Textbooks({
                                     : undefined,
                                 }}
                               >
-                                <td className="py-2 pr-3 tabular-nums">
+                                <td className="py-2 pr-3 pl-2 tabular-nums">
                                   <button
+                                    className="ui-transition inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-2 font-medium underline-offset-2 hover:underline"
                                     type="button"
                                     aria-label={`Inspect page ${page.page_number}`}
                                     aria-pressed={isActiveRow}
@@ -761,7 +767,6 @@ export function Textbooks({
                                         page.page_number,
                                       )
                                     }
-                                    className="ui-transition inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md px-2 font-medium underline-offset-2 hover:underline"
                                     style={{ color: "var(--accent)" }}
                                   >
                                     {page.page_number}
@@ -783,7 +788,7 @@ export function Textbooks({
                                     selectedBook.default_stage_code}
                                 </td>
                                 <td
-                                  className="max-w-[200px] truncate py-2 pr-3"
+                                  className="hidden max-w-[160px] truncate py-2 pr-3 sm:table-cell"
                                   style={{ color: "var(--muted)" }}
                                   title={
                                     page.error_message ||
@@ -801,7 +806,7 @@ export function Textbooks({
                                   )}
                                 </td>
                                 <td
-                                  className="py-2 text-right whitespace-nowrap tabular-nums"
+                                  className="py-2 pr-2 text-right whitespace-nowrap tabular-nums"
                                   style={{ color: "var(--muted)" }}
                                 >
                                   {extractedSummary > 0
@@ -828,21 +833,21 @@ export function Textbooks({
                       </span>
                       <div className="flex items-center gap-2">
                         <button
+                          className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-3 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
                           type="button"
                           disabled={!hasPrevPage || ledgerLoading}
                           onClick={() =>
                             setOffset((prev) => Math.max(0, prev - PAGE_LIMIT))
                           }
-                          className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-3 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                           <span>Prev</span>
                         </button>
                         <button
+                          className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-3 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
                           type="button"
                           disabled={!hasNextPage || ledgerLoading}
                           onClick={() => setOffset((prev) => prev + PAGE_LIMIT)}
-                          className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-3 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <span>Next</span>
                           <ChevronRight
@@ -900,9 +905,9 @@ export function Textbooks({
                           </p>
                         </div>
                         <button
+                          className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
                           type="button"
                           onClick={() => onPracticeStage(inspectorStage)}
-                          className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
                         >
                           <span>Practice {inspectorStage}</span>
                           <ArrowRight className="h-4 w-4" aria-hidden="true" />
