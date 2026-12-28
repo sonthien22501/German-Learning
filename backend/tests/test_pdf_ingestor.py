@@ -546,3 +546,51 @@ def test_api_textbooks_error_bounds(tmp_path, monkeypatch):
             == 422
         )
         assert client.get("/api/textbooks/a1-1/ledger?status=bogus").status_code == 422
+
+
+def test_cli_scan_ingest_and_verify(tmp_path):
+    from app import cli_ingest
+
+    db_path = tmp_path / "cli_test.db"
+    books_dir = tmp_path / "books"
+    books_dir.mkdir()
+    _create_synthetic_pdf(
+        books_dir / "A1.1.pdf",
+        [
+            {"text": "Kapitel 1: Hallo\nder Name, -n\n"},
+            {},
+            {"text": "Kapitel 2: Zahlen\ndie Zahl, -en\n"},
+        ],
+    )
+
+    # Scan only + --verify --strict-complete should exit 2 because pages are still pending
+    rc_pending = cli_ingest.main(
+        [
+            "--db",
+            str(db_path),
+            "--books-dir",
+            str(books_dir),
+            "--scan",
+            "--verify",
+            "--strict-complete",
+        ]
+    )
+    assert rc_pending == 2
+
+    # Ingest all 3 pages + --verify --strict-complete should exit 0
+    rc_complete = cli_ingest.main(
+        [
+            "--db",
+            str(db_path),
+            "--books-dir",
+            str(books_dir),
+            "--scan",
+            "--book",
+            "a1-1",
+            "--pages",
+            "1-3",
+            "--verify",
+            "--strict-complete",
+        ]
+    )
+    assert rc_complete == 0
