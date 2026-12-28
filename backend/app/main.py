@@ -267,7 +267,8 @@ def api_stages() -> list[dict[str, Any]]:
                 (code,),
             ).fetchone()[0]
             vocab_count = conn.execute(
-                "SELECT COUNT(*) FROM vocab_items WHERE stage_code = ?", (code,)
+                "SELECT COUNT(*) FROM vocab_items WHERE stage_code = ? AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '')",
+                (code,),
             ).fetchone()[0]
             out.append(
                 {
@@ -302,7 +303,8 @@ def api_stage_curriculum(code: str) -> dict[str, Any]:
         vocab = [
             dict(v)
             for v in conn.execute(
-                "SELECT * FROM vocab_items WHERE stage_code = ? ORDER BY lemma", (code,)
+                "SELECT * FROM vocab_items WHERE stage_code = ? AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY lemma",
+                (code,),
             ).fetchall()
         ]
         stage_dict = dict(stage_row)
@@ -516,7 +518,7 @@ def api_tts(
 def api_daemon_ticker() -> dict[str, Any]:
     with _open_db() as conn:
         vocab_rows = conn.execute(
-            "SELECT * FROM vocab_items WHERE pos = 'noun' ORDER BY stage_code, lemma"
+            "SELECT * FROM vocab_items WHERE pos = 'noun' AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY stage_code, lemma"
         ).fetchall()
         if not vocab_rows:
             raise HTTPException(status_code=404, detail="No vocabulary items available")

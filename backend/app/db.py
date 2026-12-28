@@ -296,6 +296,12 @@ def init_db(db_path: str | Path) -> None:
 
 
 def seed_database(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "DELETE FROM user_vocab_mastery WHERE vocab_id IN (SELECT id FROM vocab_items WHERE id LIKE 'tb_v_%' AND (en LIKE '[DE]%' OR vi LIKE '[DE]%'))"
+    )
+    conn.execute(
+        "DELETE FROM vocab_items WHERE id LIKE 'tb_v_%' AND (en LIKE '[DE]%' OR vi LIKE '[DE]%')"
+    )
     conn.executemany(
         """
         INSERT OR IGNORE INTO stages (code, title_de, title_en, title_vi, order_index, unlocked, mastered)

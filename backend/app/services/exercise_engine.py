@@ -149,17 +149,17 @@ def _build_dynamic_variant(
         pool = list(priority_vocab)
     else:
         vocab_rows = conn.execute(
-            "SELECT * FROM vocab_items WHERE stage_code = ? AND pos = 'noun' AND article IN ('der','die','das')",
+            "SELECT * FROM vocab_items WHERE stage_code = ? AND pos = 'noun' AND article IN ('der','die','das') AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '')",
             (stage,),
         ).fetchall()
         if not vocab_rows:
             vocab_rows = conn.execute(
-                "SELECT * FROM vocab_items WHERE pos = 'noun' AND article IN ('der','die','das')"
+                "SELECT * FROM vocab_items WHERE pos = 'noun' AND article IN ('der','die','das') AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '')"
             ).fetchall()
         all_vocab = [dict(r) for r in vocab_rows]
         # Also draw extra nouns from other stages so high-volume loops stay fresh
         extra_rows = conn.execute(
-            "SELECT * FROM vocab_items WHERE stage_code != ? AND pos = 'noun' AND article IN ('der','die','das')",
+            "SELECT * FROM vocab_items WHERE stage_code != ? AND pos = 'noun' AND article IN ('der','die','das') AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '')",
             (stage,),
         ).fetchall()
         pool = all_vocab + [dict(r) for r in extra_rows]

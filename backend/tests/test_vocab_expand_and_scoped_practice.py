@@ -223,3 +223,43 @@ def test_exercises_next_scoped_to_vocab_ids_including_non_nouns(
             ex = r.json()
             assert ex["vocab_id"] in target_ids
             assert "None " not in ex["prompt_de"]
+
+
+def test_untranslated_de_placeholder_vocab_excluded(tmp_path: Path, monkeypatch) -> None:
+    client, db_path = _make_client(tmp_path, monkeypatch)
+    with client:
+        with get_connection(db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO vocab_items (id, stage_code, lemma, article, plural, pos, en, vi, example_de, example_en, example_vi)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "placeholder_de_1",
+                    "A1.1",
+                    "Aaaaaplaceholder",
+                    "der",
+                    "",
+                    "noun",
+                    "[DE] Aaaaaplaceholder",
+                    "[DE] Aaaaaplaceholder",
+                    "Das ist ein Aaaaaplaceholder.",
+                    "",
+                    "",
+                ),
+            )
+            conn.commit()
+
+        cur = client.get("/api/stages/A1.1/curriculum")
+        assert cur.status_code == 200
+        vocab_ids = {v["id"] for v in cur.json()["vocab"]}
+        assert "placeholder_de_1" not in vocab_ids
+
+        ticker = client.get("/api/daemon/ticker")
+        assert ticker.status_code == 200
+        assert ticker.json()["vocab_id"] != "placeholder_de_1"
+
+        for _ in range(10):
+            ex = client.get("/api/exercises/next?stage=A1.1")
+            assert ex.status_code == 200
+            assert ex.json().get("vocab_id") != "placeholder_de_1"
