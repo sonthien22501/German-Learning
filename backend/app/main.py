@@ -125,6 +125,7 @@ class SubtitleCueInput(BaseModel):
     text_de: str = ""
     text_en: str = ""
     text_vi: str = ""
+    source_lang: str = "auto"
 
 
 class SubtitleEnrichRequest(BaseModel):

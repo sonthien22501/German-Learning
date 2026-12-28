@@ -604,4 +604,116 @@ describe("YouTubeSubtitleController", () => {
     window.history.replaceState({}, "", originalPath);
     controller.destroy();
   });
+
+  it("handles English-only video tracks by aligning with source_lang 'en' and sending ENRICH_CUES", async () => {
+    const { player, video } = setupYouTubeDom();
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=en","languageCode":"en"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [
+        {
+          tStartMs: 1000,
+          dDurationMs: 3000,
+          segs: [{ utf8: "I drink coffee." }],
+        },
+      ],
+    });
+    const sendMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        video_id: "en-vid",
+        gemini_enabled: true,
+        cues: [makeEnrichedCue("Ich trinke Kaffee.", 1000, 4000)],
+      },
+    } satisfies BackgroundResponse);
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      sendMessage,
+    });
+
+    controller.start();
+    await controller.handleNavigate("en-vid");
+    video.dispatchEvent(new Event("timeupdate"));
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "ENRICH_CUES",
+        videoId: "en-vid",
+        cues: [
+          expect.objectContaining({
+            text_de: "",
+            text_en: "I drink coffee.",
+            source_lang: "en",
+          }),
+        ],
+      }),
+    );
+
+    const host = player.querySelector("[data-dc-overlay]") as HTMLElement;
+    expect(
+      host.shadowRoot!.querySelector(".dc-line-de")?.textContent,
+    ).toContain("Buch");
+
+    controller.destroy();
+  });
+
+  it("normalizes live DOM captions and sends source_lang 'auto'", async () => {
+    const { player } = setupYouTubeDom();
+    const sendMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        video_id: "live-en",
+        gemini_enabled: false,
+        cues: [
+          {
+            index: 0,
+            start_ms: 0,
+            end_ms: 3500,
+            text_de: "",
+            text_en: "So today I'm taking Japan's food",
+            text_vi: "",
+            translation_source: "needs_gemini",
+            tokens: [],
+          },
+        ],
+      },
+    } satisfies BackgroundResponse);
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue("<html>no tracks</html>"),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage,
+      liveDebounceMs: 0,
+    });
+
+    controller.start();
+    await controller.handleNavigate("live-en");
+
+    const seg = player.querySelector(".ytp-caption-segment") as HTMLElement;
+    seg.textContent = "So today I ' m taking Japan ' s food";
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "ENRICH_CUES",
+        cues: [
+          expect.objectContaining({
+            text_de: "So today I'm taking Japan's food",
+            source_lang: "auto",
+          }),
+        ],
+      }),
+    );
+
+    controller.destroy();
+  });
 });

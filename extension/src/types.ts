@@ -30,6 +30,8 @@ export interface RawCue {
   text: string;
 }
 
+export type CaptionSourceLang = "de" | "en" | "vi" | "auto";
+
 export interface AlignedCue {
   index: number;
   start_ms: number;
@@ -37,6 +39,7 @@ export interface AlignedCue {
   text_de: string;
   text_en: string;
   text_vi: string;
+  source_lang?: CaptionSourceLang;
 }
 
 export interface EnrichedCue extends AlignedCue {

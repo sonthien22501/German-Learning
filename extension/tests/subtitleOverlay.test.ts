@@ -433,4 +433,37 @@ describe("SubtitleOverlay", () => {
 
     overlay.destroy();
   });
+
+  it("shows Gemini API key hint when translation_source is needs_gemini and text_de is empty", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "",
+        text_en: "So today I'm testing Japan's food",
+        text_vi: "",
+        translation_source: "needs_gemini",
+        tokens: [],
+      }),
+    );
+
+    const cardText = root.querySelector(".dc-card")?.textContent ?? "";
+    expect(cardText).toContain(
+      "German translation needs Gemini API key enabled in Local Brain",
+    );
+    expect(root.querySelector(".dc-line-de")).toBeNull();
+    expect(root.querySelector(".dc-line-en")?.textContent).toBe(
+      "So today I'm testing Japan's food",
+    );
+
+    overlay.destroy();
+  });
 });

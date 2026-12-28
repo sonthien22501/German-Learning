@@ -253,6 +253,10 @@ function collectOverlappingText(
   return normalizeText(parts.join(" "));
 }
 
+export function normalizeLiveCaptionText(raw: string): string {
+  return normalizeText(raw.replace(/\s+['’]\s*(m|s|t|re|ve|ll|d)\b/gi, "'$1"));
+}
+
 export function alignParallelTracks(
   deCues: RawCue[],
   viCues: RawCue[],
@@ -280,6 +284,54 @@ export function alignParallelTracks(
       toleranceMs,
     ),
   }));
+}
+
+export function alignAnyPrimaryTrack(
+  deCues: RawCue[],
+  viCues: RawCue[],
+  enCues: RawCue[],
+  toleranceMs = 400,
+): AlignedCue[] {
+  if (deCues.length > 0) {
+    return alignParallelTracks(deCues, viCues, enCues, toleranceMs).map(
+      (cue) => ({ ...cue, source_lang: "de" }),
+    );
+  }
+  if (enCues.length > 0) {
+    const sortedVi = [...viCues].sort((a, b) => a.start_ms - b.start_ms);
+    return enCues.map((en, index) => ({
+      index,
+      start_ms: en.start_ms,
+      end_ms: en.end_ms,
+      text_de: "",
+      text_en: en.text,
+      text_vi: collectOverlappingText(
+        sortedVi,
+        en.start_ms,
+        en.end_ms,
+        toleranceMs,
+      ),
+      source_lang: "en",
+    }));
+  }
+  if (viCues.length > 0) {
+    const sortedEn = [...enCues].sort((a, b) => a.start_ms - b.start_ms);
+    return viCues.map((vi, index) => ({
+      index,
+      start_ms: vi.start_ms,
+      end_ms: vi.end_ms,
+      text_de: "",
+      text_en: collectOverlappingText(
+        sortedEn,
+        vi.start_ms,
+        vi.end_ms,
+        toleranceMs,
+      ),
+      text_vi: vi.text,
+      source_lang: "vi",
+    }));
+  }
+  return [];
 }
 
 export function findActiveCue(

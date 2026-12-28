@@ -65,6 +65,18 @@ ESC_BACKEND_DIR="$(xml_escape "${BACKEND_DIR}")"
 ESC_DAEMON_BIN="$(xml_escape "${DAEMON_BIN}")"
 ESC_DAEMON_DIR="$(xml_escape "${DAEMON_DIR}")"
 
+EXTRA_ENV_ENTRIES=""
+if [[ -n "${GEMINI_API_KEY:-}" ]]; then
+    ESC_GEMINI_API_KEY="$(xml_escape "${GEMINI_API_KEY}")"
+    EXTRA_ENV_ENTRIES+="        <key>GEMINI_API_KEY</key>"$'\n'
+    EXTRA_ENV_ENTRIES+="        <string>${ESC_GEMINI_API_KEY}</string>"$'\n'
+fi
+if [[ -n "${GEMINI_MODEL:-}" ]]; then
+    ESC_GEMINI_MODEL="$(xml_escape "${GEMINI_MODEL}")"
+    EXTRA_ENV_ENTRIES+="        <key>GEMINI_MODEL</key>"$'\n'
+    EXTRA_ENV_ENTRIES+="        <string>${ESC_GEMINI_MODEL}</string>"$'\n'
+fi
+
 cat > "${ENGINE_PLIST}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -89,7 +101,7 @@ cat > "${ENGINE_PLIST}" <<EOF
     <dict>
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-    </dict>
+${EXTRA_ENV_ENTRIES}    </dict>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>

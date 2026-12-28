@@ -12,9 +12,10 @@ import type {
   SubtitlePlacement,
 } from "../types";
 import {
-  alignParallelTracks,
+  alignAnyPrimaryTrack,
   extractCaptionTracksFromHtml,
   findActiveCue,
+  normalizeLiveCaptionText,
   parseJson3Captions,
   parseXmlCaptions,
   selectPreferredTracks,
@@ -254,7 +255,7 @@ export class YouTubeSubtitleController {
 
       const tracks = extractCaptionTracksFromHtml(html);
       const selected = selectPreferredTracks(tracks);
-      if (!selected.de) {
+      if (!selected.de && !selected.en && !selected.vi) {
         this.startLiveObserver(gen);
         return;
       }
@@ -267,7 +268,9 @@ export class YouTubeSubtitleController {
           }).then((r) => r.text()));
 
       const [deRaw, viRaw, enRaw] = await Promise.all([
-        fetchTrack(selected.de),
+        selected.de
+          ? fetchTrack(selected.de).catch(() => "")
+          : Promise.resolve(""),
         selected.vi
           ? fetchTrack(selected.vi).catch(() => "")
           : Promise.resolve(""),
@@ -277,7 +280,7 @@ export class YouTubeSubtitleController {
       ]);
       if (this.destroyed || gen !== this.navGeneration) return;
 
-      aligned = alignParallelTracks(
+      aligned = alignAnyPrimaryTrack(
         parseTrackPayload(deRaw),
         parseTrackPayload(viRaw),
         parseTrackPayload(enRaw),
@@ -618,7 +621,7 @@ export class YouTubeSubtitleController {
         )
           .map((el) => el.textContent?.trim() ?? "")
           .filter(Boolean);
-        const liveText = segments.join(" ").trim();
+        const liveText = normalizeLiveCaptionText(segments.join(" "));
         if (!liveText || liveText === this.lastLiveText) return;
         this.lastLiveText = liveText;
 
@@ -631,6 +634,7 @@ export class YouTubeSubtitleController {
           text_de: liveText,
           text_en: "",
           text_vi: "",
+          source_lang: "auto",
         };
 
         void this.deps

@@ -25,7 +25,7 @@ function makeCueCacheKey(
   cue: AlignedCue,
   includeTranslations: boolean,
 ): string {
-  return `${includeTranslations ? "1" : "0"}\u0000${cue.text_de}\u0000${cue.text_en}\u0000${cue.text_vi}`;
+  return `${includeTranslations ? "1" : "0"}\u0000${cue.source_lang ?? "auto"}\u0000${cue.text_de}\u0000${cue.text_en}\u0000${cue.text_vi}`;
 }
 
 function getCachedCue(key: string): EnrichedCue | undefined {
