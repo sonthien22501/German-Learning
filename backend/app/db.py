@@ -135,6 +135,15 @@ CREATE TABLE IF NOT EXISTS daemon_state (
     words_completed_since_snooze INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS subtitle_cache (
+    text_hash TEXT PRIMARY KEY,
+    text_de TEXT NOT NULL,
+    text_en TEXT NOT NULL DEFAULT '',
+    text_vi TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'offline_gloss',
+    updated_at TEXT NOT NULL
+);
 """
 
 
