@@ -243,7 +243,7 @@ describe("Textbooks workspace", () => {
     expect(screen.getByText("Grammatikaktiv.pdf")).toBeInTheDocument();
     expect(screen.getByText(/0 gaps/i)).toBeInTheDocument();
     expect(screen.getAllByText(/1 gap/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Kapitel 1: Guten Tag")).toBeInTheDocument();
+    expect(await screen.findByText("Kapitel 1: Guten Tag")).toBeInTheDocument();
     expect(screen.getByText(/50%/)).toBeInTheDocument();
 
     const statusSelect = screen.getByLabelText(/Filter by status/i);
