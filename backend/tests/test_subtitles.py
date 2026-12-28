@@ -1,8 +1,18 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
 
 from app.db import get_connection, init_db
+from app.main import app
 from app.services.gemini_client import GeminiClient
+
+
+def _make_client(tmp_path: Path, monkeypatch) -> tuple[TestClient, Path]:
+    db_path = tmp_path / "subtitles_test.db"
+    monkeypatch.setenv("DEUTSCH_DB_PATH", str(db_path))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    return TestClient(app), db_path
 
 
 def test_subtitle_cache_table_created(tmp_path: Path) -> None:
@@ -51,3 +61,230 @@ def test_gemini_translate_subtitles_batch_parses_json_response() -> None:
             "vi": "Tôi đang học tiếng Đức.",
         }
     }
+
+
+def test_enrich_subtitles_offline_annotates_nouns_and_builds_gloss(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, _ = _make_client(tmp_path, monkeypatch)
+    with client:
+        resp = client.post(
+            "/api/subtitles/enrich",
+            json={
+                "video_id": "abc123",
+                "cues": [
+                    {
+                        "index": 0,
+                        "start_ms": 0,
+                        "end_ms": 2500,
+                        "text_de": "Ich trinke Kaffee am Tisch.",
+                    }
+                ],
+            },
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["video_id"] == "abc123"
+    assert body["gemini_enabled"] is False
+    cue = body["cues"][0]
+    assert cue["translation_source"] == "offline_gloss"
+    assert cue["text_en"].strip() != ""
+    assert cue["text_vi"].strip() != ""
+
+    tokens_by_text = {t["text"]: t for t in cue["tokens"]}
+    assert tokens_by_text["Kaffee"]["is_noun"] is True
+    assert tokens_by_text["Kaffee"]["article"] == "der"
+    assert tokens_by_text["Kaffee"]["omitted_article"] is True
+    assert tokens_by_text["Tisch"]["is_noun"] is True
+    assert tokens_by_text["Tisch"]["article"] == "der"
+
+
+def test_enrich_subtitles_preserves_youtube_tracks_and_handles_mixed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, _ = _make_client(tmp_path, monkeypatch)
+    with client:
+        resp = client.post(
+            "/api/subtitles/enrich",
+            json={
+                "cues": [
+                    {
+                        "index": 0,
+                        "start_ms": 0,
+                        "end_ms": 1500,
+                        "text_de": "Ich trinke Kaffee.",
+                        "text_en": "I drink coffee.",
+                        "text_vi": "Tôi uống cà phê.",
+                    },
+                    {
+                        "index": 1,
+                        "start_ms": 1500,
+                        "end_ms": 3000,
+                        "text_de": "Ich trinke Tee.",
+                        "text_en": "I drink tea.",
+                        "text_vi": "",
+                    },
+                ]
+            },
+        )
+    assert resp.status_code == 200
+    cues = resp.json()["cues"]
+    assert cues[0]["text_en"] == "I drink coffee."
+    assert cues[0]["text_vi"] == "Tôi uống cà phê."
+    assert cues[0]["translation_source"] == "youtube"
+
+    assert cues[1]["text_en"] == "I drink tea."
+    assert cues[1]["text_vi"].strip() != ""
+    assert cues[1]["translation_source"] == "mixed"
+
+
+def test_enrich_subtitles_caches_gemini_and_upgrades_offline_gloss(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, _ = _make_client(tmp_path, monkeypatch)
+    payload = {
+        "cues": [
+            {
+                "index": 0,
+                "start_ms": 0,
+                "end_ms": 2000,
+                "text_de": "Der Tag ist schön.",
+            }
+        ]
+    }
+    with client:
+        # 1. Offline call stores offline_gloss
+        r1 = client.post("/api/subtitles/enrich", json=payload)
+        assert r1.status_code == 200
+        assert r1.json()["cues"][0]["translation_source"] == "offline_gloss"
+
+        # 2. Gemini enabled upgrades cached offline_gloss -> gemini
+        monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+        with patch.object(
+            GeminiClient,
+            "translate_subtitles_batch",
+            return_value={
+                "Der Tag ist schön.": {
+                    "en": "The day is beautiful.",
+                    "vi": "Ngày hôm nay thật đẹp.",
+                }
+            },
+        ) as mock_batch:
+            r2 = client.post("/api/subtitles/enrich", json=payload)
+        assert r2.status_code == 200
+        assert mock_batch.call_count == 1
+        c2 = r2.json()["cues"][0]
+        assert c2["translation_source"] == "gemini"
+        assert c2["text_en"] == "The day is beautiful."
+        assert c2["text_vi"] == "Ngày hôm nay thật đẹp."
+
+        # 3. Repeat call hits cache without invoking Gemini
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        spy = MagicMock()
+        with patch.object(GeminiClient, "translate_subtitles_batch", spy):
+            r3 = client.post("/api/subtitles/enrich", json=payload)
+        assert r3.status_code == 200
+        assert spy.call_count == 0
+        c3 = r3.json()["cues"][0]
+        assert c3["translation_source"] == "cache"
+        assert c3["text_en"] == "The day is beautiful."
+        assert c3["text_vi"] == "Ngày hôm nay thật đẹp."
+
+
+def test_enrich_subtitles_rejects_over_100_cues_and_handles_whitespace(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, db_path = _make_client(tmp_path, monkeypatch)
+    too_many = [
+        {"index": i, "start_ms": i * 1000, "end_ms": (i + 1) * 1000, "text_de": f"Wort {i}"}
+        for i in range(101)
+    ]
+    with client:
+        r_422 = client.post("/api/subtitles/enrich", json={"cues": too_many})
+        assert r_422.status_code == 422
+
+        r_ws = client.post(
+            "/api/subtitles/enrich",
+            json={"cues": [{"index": 0, "start_ms": 0, "end_ms": 500, "text_de": "   "}]},
+        )
+        assert r_ws.status_code == 200
+        ws_cue = r_ws.json()["cues"][0]
+        assert ws_cue["tokens"] == []
+        assert ws_cue["text_en"] == ""
+        assert ws_cue["text_vi"] == ""
+        assert ws_cue["translation_source"] == "none"
+
+    with get_connection(db_path) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM subtitle_cache").fetchone()[0]
+        assert count == 0
+
+
+def test_save_vocab_inserts_new_word_and_deduplicates_idempotently(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, db_path = _make_client(tmp_path, monkeypatch)
+    word_payload = {
+        "lemma": "Untertitel",
+        "article": "der",
+        "plural": "Untertitel",
+        "en": "subtitle",
+        "vi": "phụ đề",
+        "example_de": "Der Untertitel hilft.",
+    }
+    with client:
+        r1 = client.post("/api/vocab/save", json=word_payload)
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["already_saved"] is False
+        vocab_id = d1["vocab_id"]
+        assert vocab_id.startswith("yt_")
+        assert d1["lemma"] == "Untertitel"
+        assert d1["article"] == "der"
+
+        with get_connection(db_path) as conn:
+            v_row = conn.execute("SELECT * FROM vocab_items WHERE id = ?", (vocab_id,)).fetchone()
+            assert v_row is not None
+            m_row = conn.execute(
+                "SELECT * FROM user_vocab_mastery WHERE vocab_id = ?", (vocab_id,)
+            ).fetchone()
+            assert m_row is not None
+            assert m_row["next_review_at"] is not None
+
+        # Duplicate check (case-insensitive)
+        dup_payload = dict(word_payload, lemma="untertitel")
+        r2 = client.post("/api/vocab/save", json=dup_payload)
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["already_saved"] is True
+        assert d2["vocab_id"] == vocab_id
+
+        with get_connection(db_path) as conn:
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM vocab_items WHERE lower(lemma) = 'untertitel'"
+            ).fetchone()[0]
+            assert cnt == 1
+
+        # Invalid article and unknown stage_code -> 422
+        assert (
+            client.post("/api/vocab/save", json={**word_payload, "article": "xyz"}).status_code
+            == 422
+        )
+        assert (
+            client.post("/api/vocab/save", json={**word_payload, "stage_code": "C9"}).status_code
+            == 422
+        )
+
+
+def test_cors_allows_youtube_and_chrome_extension(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _make_client(tmp_path, monkeypatch)
+    with client:
+        for origin in ("https://www.youtube.com", "chrome-extension://abcdef123456"):
+            resp = client.options(
+                "/api/subtitles/enrich",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+            assert resp.status_code == 200
+            assert resp.headers.get("access-control-allow-origin") == origin
