@@ -60,6 +60,22 @@ public struct TickerWord: Codable, Equatable, Sendable {
     public var hudText: String {
         "\(menuBarTitle) · \(en)"
     }
+
+    public var spokenPhrase: String {
+        let trimmedArticle = article.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedArticle.isEmpty {
+            return lemma
+        }
+        return "\(trimmedArticle) \(lemma)"
+    }
+
+    public var menuSummaryTitle: String {
+        let trimmedEn = en.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedEn.isEmpty {
+            return menuBarTitle
+        }
+        return "\(menuBarTitle) — \(en)"
+    }
 }
 
 public struct HealthStatus: Codable, Equatable, Sendable {

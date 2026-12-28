@@ -15,6 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hudToggleItem: NSMenuItem!
     private var quietModeItem: NSMenuItem!
     private var statusInfoItem: NSMenuItem!
+    private var currentWordItem: NSMenuItem!
+    private var speakWordItem: NSMenuItem!
+    private var speakSlowItem: NSMenuItem!
+    private var speakExampleItem: NSMenuItem!
+    private var speechProcess: Process?
 
     private var pollTimer: Timer?
     private var tickerTimer: Timer?
@@ -48,6 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         pollTimer?.invalidate()
         tickerTimer?.invalidate()
+        if let process = speechProcess, process.isRunning {
+            process.terminate()
+        }
+        speechProcess = nil
         for observer in notificationObservers {
             DistributedNotificationCenter.default().removeObserver(observer)
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -60,6 +69,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "DeutschCompanion"
 
         let menu = NSMenu()
+        currentWordItem = NSMenuItem(title: "Loading word…", action: nil, keyEquivalent: "")
+        currentWordItem.isEnabled = false
+        menu.addItem(currentWordItem)
+
+        speakWordItem = NSMenuItem(title: "Speak Word", action: #selector(speakWord), keyEquivalent: "s")
+        speakWordItem.isEnabled = false
+        menu.addItem(speakWordItem)
+
+        speakSlowItem = NSMenuItem(title: "Speak Slowly", action: #selector(speakWordSlow), keyEquivalent: "S")
+        speakSlowItem.isEnabled = false
+        menu.addItem(speakSlowItem)
+
+        speakExampleItem = NSMenuItem(title: "Speak Example", action: #selector(speakExample), keyEquivalent: "e")
+        speakExampleItem.isEnabled = false
+        menu.addItem(speakExampleItem)
+
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Practice Now (Popup)", action: #selector(practiceNow), keyEquivalent: "p")
         menu.addItem(withTitle: "Open Full Studio", action: #selector(openStudio), keyEquivalent: "o")
         menu.addItem(withTitle: "Next Word", action: #selector(nextWord), keyEquivalent: "n")
@@ -190,12 +216,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             currentWord = word
             statusItem.button?.title = word.menuBarTitle
             cornerHUD.update(word: word)
+            updateWordMenuItems()
             updateHUDVisibility(snapshot: lastSnapshot)
         } catch {
             if currentWord == nil {
                 statusItem.button?.title = "DE (offline)"
             }
             statusInfoItem.title = "Status: Backend offline"
+            updateWordMenuItems()
+        }
+    }
+
+    private func updateWordMenuItems() {
+        guard let word = currentWord else {
+            currentWordItem.title = "Loading word…"
+            speakWordItem.isEnabled = false
+            speakSlowItem.isEnabled = false
+            speakExampleItem.isEnabled = false
+            return
+        }
+        currentWordItem.title = word.menuSummaryTitle
+        let hasPhrase = !word.spokenPhrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        speakWordItem.isEnabled = hasPhrase
+        speakSlowItem.isEnabled = hasPhrase
+        speakExampleItem.isEnabled = !word.exampleDe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func speakGerman(_ text: String, rate: Int) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        if let process = speechProcess, process.isRunning {
+            process.terminate()
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        process.arguments = ["-v", "Anna", "-r", String(rate), trimmed]
+        do {
+            try process.run()
+            speechProcess = process
+        } catch {
+            speechProcess = nil
         }
     }
 
@@ -220,6 +282,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stateText = "Active (\(snapshot.appName))"
         }
         statusInfoItem.title = "Status: \(stateText)"
+    }
+
+    @objc private func speakWord() {
+        guard let word = currentWord else { return }
+        speakGerman(word.spokenPhrase, rate: 180)
+    }
+
+    @objc private func speakWordSlow() {
+        guard let word = currentWord else { return }
+        speakGerman(word.spokenPhrase, rate: 130)
+    }
+
+    @objc private func speakExample() {
+        guard let example = currentWord?.exampleDe else { return }
+        speakGerman(example, rate: 165)
     }
 
     @objc private func practiceNow() {
