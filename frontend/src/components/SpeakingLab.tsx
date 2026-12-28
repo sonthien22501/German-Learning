@@ -238,17 +238,17 @@ export function SpeakingLab({
           </p>
           <div className="flex flex-wrap gap-2">
             <button
+              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
               type="button"
               onClick={() => playNative(1.0)}
-              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
             >
               <Volume2 className="h-4 w-4" aria-hidden="true" />
               <span>{nativeRate === 1.0 ? "Playing 1.0x" : "Listen 1.0x"}</span>
             </button>
             <button
+              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
               type="button"
               onClick={() => playNative(0.7)}
-              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
             >
               <Volume2 className="h-4 w-4" aria-hidden="true" />
               <span>{nativeRate === 0.7 ? "Playing 0.7x" : "Slow 0.7x"}</span>
@@ -265,9 +265,9 @@ export function SpeakingLab({
           </p>
           <div className="flex flex-wrap gap-2">
             <button
+              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
               type="button"
               onClick={() => void toggleRecording()}
-              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
             >
               {recording ? (
                 <>
@@ -282,10 +282,10 @@ export function SpeakingLab({
               )}
             </button>
             <button
+              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
               type="button"
               onClick={playUserAudio}
               disabled={!userAudioUrl}
-              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Play className="h-4 w-4" aria-hidden="true" />
               <span>Replay mine</span>
@@ -319,10 +319,10 @@ export function SpeakingLab({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <UmlautBar onInsert={insertUmlaut} />
           <button
+            className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             type="button"
             onClick={() => void handleEvaluate()}
             disabled={evaluating}
-            className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span>{evaluating ? "Evaluating..." : "Evaluate speech"}</span>
           </button>

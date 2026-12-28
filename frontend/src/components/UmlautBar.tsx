@@ -15,6 +15,7 @@ export function UmlautBar({ onInsert, disabled = false }: UmlautBarProps) {
       {UMLAUT_CHARS.map((char) => (
         <button
           key={char}
+          className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md text-type-body font-medium disabled:cursor-not-allowed disabled:opacity-50"
           type="button"
           disabled={disabled}
           onMouseDown={(event) => {
@@ -22,7 +23,6 @@ export function UmlautBar({ onInsert, disabled = false }: UmlautBarProps) {
           }}
           onClick={() => onInsert(char)}
           aria-label={char}
-          className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-type-body font-medium disabled:cursor-not-allowed disabled:opacity-50"
         >
           {char}
         </button>

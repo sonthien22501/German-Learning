@@ -67,9 +67,9 @@
   --border-strong: #414c63;
   --text: #f4f6fa;
   --muted: #a3acbd;
-  --accent: #3b82f6;
-  --accent-hover: #2563eb;
-  --accent-ink: #0f1218;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-ink: #ffffff;
   --accent-soft: #172554;
 
   --der-ink: #93c5fd;
@@ -196,10 +196,6 @@
 .bauhaus-btn-primary:hover:not(:disabled) {
   background-color: var(--accent-hover);
   border-color: var(--accent-hover);
-}
-
-.dark .bauhaus-btn-primary:hover:not(:disabled) {
-  color: var(--text);
 }
 
 .bauhaus-btn-secondary {

@@ -175,26 +175,26 @@ export function Roadmap({
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
+                    className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-semibold"
                     type="button"
                     onClick={() => onPracticeStage(stage.code)}
                     aria-label={`Practice ${stage.code}`}
-                    className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-semibold"
                   >
                     Practice
                   </button>
                   <button
+                    className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
                     type="button"
                     onClick={() => onLimitTestStage(stage.code)}
                     aria-label={`Limit test ${stage.code}`}
-                    className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
                   >
                     Limit test
                   </button>
                   <button
+                    className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
                     type="button"
                     onClick={() => void toggleCurriculum(stage.code)}
                     aria-expanded={isExpanded}
-                    className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
                   >
                     {isExpanded ? "Hide syllabus" : "Syllabus"}
                   </button>

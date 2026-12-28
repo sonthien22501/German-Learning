@@ -211,10 +211,10 @@ export function PracticeArena({
           </div>
 
           <button
+            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
             type="button"
             onClick={() => setShowAllArticles((v) => !v)}
             aria-pressed={showAllArticles}
-            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
           >
             {showAllArticles ? "Articles: All" : "Articles: Omitted"}
           </button>
@@ -292,11 +292,11 @@ export function PracticeArena({
                     const selected = answer === opt;
                     return (
                       <button
+                        className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-5 text-type-body font-semibold ${getArticleOptionClass(opt, selected)}`}
                         key={opt}
                         type="button"
                         onClick={() => setAnswer(opt)}
                         aria-pressed={selected}
-                        className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-5 text-type-body font-semibold ${getArticleOptionClass(opt, selected)}`}
                       >
                         {opt}
                       </button>
@@ -310,6 +310,7 @@ export function PracticeArena({
                   <div className="flex flex-wrap gap-2">
                     {exercise.options.map((word, idx) => (
                       <button
+                        className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
                         key={`${word}-${idx}`}
                         type="button"
                         onClick={() =>
@@ -317,15 +318,14 @@ export function PracticeArena({
                             prev.trim() ? `${prev.trim()} ${word}` : word,
                           )
                         }
-                        className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
                       >
                         {word}
                       </button>
                     ))}
                     <button
+                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
                       type="button"
                       onClick={() => setAnswer("")}
-                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
                     >
                       <RotateCcw className="h-4 w-4" aria-hidden="true" />
                       <span>Clear</span>
@@ -438,19 +438,19 @@ export function PracticeArena({
           >
             {exercise.exercise_type !== "speaking_repeat" && (
               <button
+                className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
                 type="button"
                 onClick={() => void handleSubmit()}
                 disabled={submitting || !answer.trim()}
-                className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span>{submitting ? "Checking..." : "Check answer"}</span>
               </button>
             )}
             <button
+              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
               type="button"
               onClick={() => void loadNext()}
               disabled={loading}
-              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
             >
               <span>Next exercise</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />

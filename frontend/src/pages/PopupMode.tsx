@@ -152,10 +152,10 @@ export function PopupMode({ activeStage }: PopupModeProps) {
             </p>
           </div>
           <button
+            className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md"
             type="button"
             onClick={() => void loadTicker()}
             aria-label="Next word"
-            className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md"
           >
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -228,11 +228,11 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                           : "";
                   return (
                     <button
+                      className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-4 text-type-sm font-semibold ${genderCls || (selected ? "bauhaus-btn-primary" : "bauhaus-btn-secondary")} ${selected && genderCls ? "ring-2 ring-offset-1" : ""}`}
                       key={opt}
                       type="button"
                       onClick={() => setAnswer(opt)}
                       aria-pressed={selected}
-                      className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-4 text-type-sm font-semibold ${genderCls || (selected ? "bauhaus-btn-primary" : "bauhaus-btn-secondary")} ${selected && genderCls ? "ring-2 ring-offset-1" : ""}`}
                     >
                       {opt}
                     </button>
@@ -290,18 +290,18 @@ export function PopupMode({ activeStage }: PopupModeProps) {
 
             <div className="flex flex-wrap gap-2">
               <button
+                className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
                 type="button"
                 onClick={() => void handleSubmit()}
                 disabled={submitting || !answer.trim()}
-                className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Check answer
               </button>
               <button
+                className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
                 type="button"
                 onClick={() => void loadExercise()}
                 disabled={loading}
-                className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
               </button>
@@ -312,10 +312,10 @@ export function PopupMode({ activeStage }: PopupModeProps) {
 
       <div className="space-y-2">
         <button
+          className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           type="button"
           onClick={() => void handleSnooze()}
           disabled={!canSnooze}
-          className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Clock className="h-4 w-4" aria-hidden="true" />
           <span>Snooze 30m</span>

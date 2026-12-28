@@ -96,6 +96,7 @@ export function App() {
             DeutschCompanion
           </span>
           <button
+            className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md"
             type="button"
             onClick={toggleTheme}
             aria-label={
@@ -103,7 +104,6 @@ export function App() {
                 ? "Switch to dark theme"
                 : "Switch to light theme"
             }
-            className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md"
           >
             {theme === "light" ? (
               <Moon className="h-4 w-4" aria-hidden="true" />
@@ -146,20 +146,23 @@ export function App() {
 
           <nav
             aria-label="Primary navigation"
-            className="order-3 flex w-full items-center gap-1 overflow-x-auto md:order-2 md:w-auto"
+            className="order-3 flex w-full flex-wrap items-center justify-between gap-1 sm:justify-start sm:gap-1.5 md:order-2 md:w-auto"
           >
             {NAV_ITEMS.map(({ id, label, Icon }) => {
               const active = tab === id;
               return (
                 <button
                   key={id}
+                  className={`ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-type-sm font-medium sm:gap-2 sm:px-3 ${active ? "bauhaus-btn-primary" : "border border-transparent"}`}
                   type="button"
                   onClick={() => setTab(id)}
                   aria-current={active ? "page" : undefined}
-                  className={`ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-3 text-type-sm font-medium ${active ? "bauhaus-btn-primary" : "border border-transparent"}`}
                   style={active ? undefined : { color: "var(--muted)" }}
                 >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  <Icon
+                    className="hidden h-4 w-4 sm:inline"
+                    aria-hidden="true"
+                  />
                   <span>{label}</span>
                 </button>
               );
@@ -167,6 +170,7 @@ export function App() {
           </nav>
 
           <button
+            className="bauhaus-btn-secondary ui-transition order-2 inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md md:order-3"
             type="button"
             onClick={toggleTheme}
             aria-label={
@@ -174,7 +178,6 @@ export function App() {
                 ? "Switch to dark theme"
                 : "Switch to light theme"
             }
-            className="bauhaus-btn-secondary ui-transition order-2 inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md md:order-3"
           >
             {theme === "light" ? (
               <Moon className="h-4 w-4" aria-hidden="true" />
@@ -249,10 +252,10 @@ export function App() {
                 <div className="flex flex-wrap gap-2">
                   {SPEAKING_SAMPLES.map((sample) => (
                     <button
+                      className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
                       key={sample}
                       type="button"
                       onClick={() => setSpeakingTarget(sample)}
-                      className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
                     >
                       {sample}
                     </button>

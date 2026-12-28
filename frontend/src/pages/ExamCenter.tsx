@@ -188,6 +188,7 @@ export function ExamCenter({
               const active = mode === item.mode;
               return (
                 <button
+                  className={`ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium ${active ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
                   key={item.mode}
                   type="button"
                   onClick={() => {
@@ -196,7 +197,6 @@ export function ExamCenter({
                     setResult(null);
                   }}
                   aria-pressed={active}
-                  className={`ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium ${active ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
                 >
                   {item.label}
                 </button>
@@ -206,10 +206,10 @@ export function ExamCenter({
         </div>
 
         <button
+          className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           type="button"
           onClick={() => void handleStart()}
           disabled={loading}
-          className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? "Starting..." : activeModeCfg.startLabel}
         </button>
@@ -380,6 +380,7 @@ export function ExamCenter({
                                 : "";
                         return (
                           <button
+                            className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-4 text-type-sm font-semibold ${genderCls || (selected ? "bauhaus-btn-primary" : "bauhaus-btn-secondary")} ${selected && genderCls ? "ring-2 ring-offset-1" : ""}`}
                             key={opt}
                             type="button"
                             onClick={() =>
@@ -389,7 +390,6 @@ export function ExamCenter({
                               }))
                             }
                             aria-pressed={selected}
-                            className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-4 text-type-sm font-semibold ${genderCls || (selected ? "bauhaus-btn-primary" : "bauhaus-btn-secondary")} ${selected && genderCls ? "ring-2 ring-offset-1" : ""}`}
                           >
                             {opt}
                           </button>
@@ -435,10 +435,10 @@ export function ExamCenter({
 
           <div className="flex flex-wrap items-center gap-3">
             <button
+              className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-6 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               type="button"
               onClick={() => void handleSubmit()}
               disabled={submitting}
-              className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-6 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? "Grading..." : "Submit exam"}
             </button>

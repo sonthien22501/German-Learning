@@ -75,11 +75,11 @@ export function GermanAnnotatedText({
             return (
               <span key={`${token.text}-${idx}`} className={spacingClass}>
                 <button
+                  className={`ui-transition inline-flex shrink-0 cursor-pointer items-baseline gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-medium ${genderClass}`}
                   type="button"
                   onClick={() => setActiveIndex(isOpen ? null : idx)}
                   aria-expanded={isOpen}
                   aria-label={`${token.article} ${token.text}${token.en ? `, ${token.en}` : ""}`}
-                  className={`ui-transition inline-flex cursor-pointer items-baseline gap-1 rounded-md border px-1.5 py-0.5 font-medium ${genderClass}`}
                 >
                   {showPrefix && (
                     <span className="text-type-sm font-semibold">
@@ -206,10 +206,10 @@ export function GermanAnnotatedText({
               )}
             </div>
             <button
+              className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md text-type-sm font-medium"
               type="button"
               onClick={() => setActiveIndex(null)}
               aria-label="Close noun details"
-              className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-type-sm font-medium"
             >
               ×
             </button>
