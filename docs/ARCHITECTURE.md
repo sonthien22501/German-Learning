@@ -2,15 +2,16 @@
 
 ## Tech Stack & Surface Roles
 - **Local Brain (`backend/`)**: Python 3.13 + FastAPI + SQLite (`deutsch_companion.db`), managed via `uv`, port `127.0.0.1:8765`. Serves REST API + built frontend static bundle (`frontend/dist`) when present. Hybrid AI: local German `[der/die/das]` tagger + local Whisper/phonetic scorer + native macOS `say -v Anna` TTS (`ffmpeg` → WAV) + optional Gemini API (`GEMINI_API_KEY`) for dynamic exercise variants & DE/EN/VI explanations.
-- **Study & Exam Web UI (`frontend/`)**: Vite + React 19 + TypeScript + Tailwind CSS v4 (Surface Mode: **Operate**). Supports full studio view + compact popup view (`/?mode=popup`).
+- **Study & Exam Web UI (`frontend/`)**: Vite + React 19 + TypeScript + Tailwind CSS v4 (Surface Mode: **Operate**). Supports full studio view (Practice, Roadmap, Exam, Speaking, Textbooks zero-skip ledger) + compact popup view (`/?mode=popup`).
 - **macOS Game-Aware Daemon (`macos-daemon/`)**: Native Swift 6 (`swift build -c release`), `NSStatusItem` menu-bar word ticker, fullscreen/game detector (`NSWorkspace` + `CGWindowListCopyWindowInfo`), click-through corner HUD pill, `WKWebView` popup window, and `launchd` (`KeepAlive: true`) auto-relaunch.
 - **Brave YouTube Extension (`extension/`)**: Manifest V3 TypeScript + Vite extension (`extension/dist/` loadable unpacked in `brave://extensions`). Overlays 3-language DE/VI/EN parallel subtitles inside `#movie_player` Shadow DOM with `[der/die/das]` noun badges, grammar highlights, click-to-inspect word popover, Anna TTS, and 1-click Save to Study Deck.
-- **Future Milestones**: PDF Ingestor (Milestone 3: `A1.1.pdf`–`B1.2.pdf` + `Grammatikaktiv.pdf`).
+- **PDF Textbook Ingestor (`backend/app/services/pdf_ingestor.py`, `backend/app/cli_ingest.py`)**: Page-by-page zero-skip SQLite ledger (`textbook_sources`, `textbook_pages`, `textbook_extractions`) for `A1.1.pdf`–`B1.2.pdf` and `Grammatikaktiv.pdf` using PyMuPDF + native macOS Vision `de-DE` OCR / Tesseract fallback + optional Gemini Vision structured extraction.
 
 ## Exact Commands (Silent-On-Success Convention)
 - **Backend tests**: `cd backend && uv run pytest -q --tb=short --no-header`
 - **Backend format/lint**: `cd backend && uv run ruff check --fix -q && uv run ruff format -q`
 - **Backend run**: `cd backend && uv run uvicorn app.main:app --host 127.0.0.1 --port 8765`
+- **Textbook PDF CLI ingest**: `cd backend && uv run python -m app.cli_ingest --scan --book all --max-pages 10 --verify`
 - **Frontend tests**: `cd frontend && npx --no-install vitest run`
 - **Frontend typecheck/build**: `cd frontend && npx --no-install -p typescript tsc --noEmit --pretty false && npm run build`
 - **Frontend format**: `cd frontend && npx --no-install prettier --write src/`
@@ -29,6 +30,7 @@ deutsch-companion/
 │   ├── pyproject.toml
 │   ├── app/
 │   │   ├── main.py              # FastAPI app, CORS, static mount, all routes
+│   │   ├── cli_ingest.py        # CLI scanner, batch PDF ingestor & zero-skip ledger verifier
 │   │   ├── db.py                # SQLite schema, connection helper, seed runner
 │   │   ├── seed_data.py         # A1.1..B2.2 stages, grammar concepts, vocab (DE/EN/VI)
 │   │   ├── nlp/german_tagger.py # Noun [der/die/das] injector + grammar role highlighter
@@ -37,13 +39,14 @@ deutsch-companion/
 │   │       ├── exam_service.py    # Revision, Mock Exam & Limit-Test (skip-ahead >=80%)
 │   │       ├── pronunciation.py   # Whisper/phonetic diff scorer + macOS Anna TTS
 │   │       ├── subtitle_service.py # SQLite-cached 3-lang subtitle enrichment & vocab save
-│   │       └── gemini_client.py   # Optional Gemini API dynamic variants & batch translation
+│   │       ├── pdf_ingestor.py    # Zero-skip PDF textbook ingestor, OCR & provenance ledger
+│   │       └── gemini_client.py   # Optional Gemini API dynamic variants, translation & Vision
 │   └── tests/
 ├── frontend/
 │   ├── src/
 │   │   ├── api/client.ts        # Typed fetch client for 127.0.0.1:8765/api/*
 │   │   ├── components/          # GermanAnnotatedText, ExerciseCard, SpeakingLab, Nav
-│   │   └── pages/               # PracticeArena, Roadmap, ExamCenter, PopupMode
+│   │   └── pages/               # PracticeArena, Roadmap, ExamCenter, Textbooks, PopupMode
 ├── extension/
 │   ├── manifest.json            # Brave/Chromium Manifest V3 config
 │   ├── scripts/build.mjs        # Self-contained MV3 bundle -> extension/dist/
@@ -79,10 +82,15 @@ deutsch-companion/
 - `GET /api/stats` -> `{today_completed, total_completed, mastered_concepts, total_concepts, active_stage, weak_concepts: [...]}`
 - `POST /api/subtitles/enrich` `{video_id?, cues: [{index, start_ms, end_ms, text_de, text_en?, text_vi?}], include_translations?}` (max 100 cues) -> `{video_id, gemini_enabled, cues: [{..., translation_source, tokens: [...]}]}`
 - `POST /api/vocab/save` `{lemma, article, plural?, en, vi, stage_code?, example_de?, example_en?, example_vi?}` -> `{vocab_id, already_saved, stage_code, lemma, article, plural, en, vi, example_de, example_en, example_vi}`
+- `GET /api/textbooks` -> `{books_dir, total_books, total_pages, completed_pages, coverage_pct, books: [...], totals: {...}}`
+- `POST /api/textbooks/scan` -> registers `*.pdf` under `DEUTSCH_BOOKS_DIR` (default `German/`) with contiguous `1..total_pages` pending rows
+- `GET /api/textbooks/{book_id}/ledger?status=&offset=0&limit=100` -> `{book, total_matching, missing_page_numbers, pages: [...]}`
+- `GET /api/textbooks/{book_id}/pages/{page_number}` -> `{..., raw_text, concepts: [...], vocab: [...], exercises: [...]}`
+- `POST /api/textbooks/{book_id}/ingest` `{start_page?, end_page?, max_pages?: 5, force?, retry_failed?, use_gemini?}` -> `{book_id, processed: [...], remaining_pending, coverage_pct}`
 
 ## Milestone Progress Checklist
 - [x] **M1.1**: Local Python Backend Brain (`backend/`) — A1.1–B2.2, `[der/die/das]` tagger, anti-repeat engine, exams, pronunciation, TTS
 - [x] **M1.2**: Study, Speaking & Exam Web UI (`frontend/`) — Operate mode, trilingual DE/EN/VI, popup mode, UI verification gates
 - [x] **M1.3**: Native Swift macOS Daemon (`macos-daemon/`) — Game-aware triggers, menu-bar ticker, corner HUD, `launchd` install scripts
 - [x] **M2**: Brave YouTube 3-Language Parallel Subtitles Extension (`extension/`) + Backend Subtitle Enrichment & Vocab Save API
-- [ ] **M3**: PDF Textbook Ingestor (`A1.1.pdf`–`B1.2.pdf`, `Grammatikaktiv.pdf` — page-by-page zero-skip ledger)
+- [x] **M3**: PDF Textbook Ingestor (`A1.1.pdf`–`B1.2.pdf`, `Grammatikaktiv.pdf` — page-by-page zero-skip ledger, CLI, API & Web UI)
