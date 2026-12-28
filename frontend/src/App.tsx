@@ -4,6 +4,7 @@ import {
   BookMarked,
   BookOpen,
   Compass,
+  Lightbulb,
   Mic,
   Moon,
   Sun,
@@ -15,13 +16,15 @@ import {
 } from "./api/client";
 import { SpeakingLab } from "./components/SpeakingLab";
 import { ExamCenter } from "./pages/ExamCenter";
+import { KnowledgeHub } from "./pages/KnowledgeHub";
 import { PopupMode } from "./pages/PopupMode";
 import { PracticeArena } from "./pages/PracticeArena";
 import { Roadmap } from "./pages/Roadmap";
 import { Textbooks } from "./pages/Textbooks";
 import type { ExamMode, StatsResponse, ThemeMode } from "./types";
 
-type ActiveTab = "practice" | "roadmap" | "exam" | "speaking" | "textbooks";
+type ActiveTab =
+  "practice" | "roadmap" | "exam" | "speaking" | "textbooks" | "hub";
 
 const NAV_ITEMS: Array<{
   id: ActiveTab;
@@ -33,6 +36,7 @@ const NAV_ITEMS: Array<{
   { id: "exam", label: "Exam", Icon: Award },
   { id: "speaking", label: "Speaking", Icon: Mic },
   { id: "textbooks", label: "Textbooks", Icon: BookMarked },
+  { id: "hub", label: "Tips & Notes", Icon: Lightbulb },
 ];
 
 const SPEAKING_SAMPLES = [
@@ -124,18 +128,6 @@ export function App() {
         </header>
         <main>
           <PopupMode activeStage={activeStage} />
-          {tab === "textbooks" && (
-            <Textbooks
-              onPracticeStage={(stage) => {
-                setActiveStage(stage);
-                setTab("practice");
-              }}
-              onCurriculumUpdated={() => {
-                setRoadmapKey((k) => k + 1);
-                refreshStats();
-              }}
-            />
-          )}
         </main>
       </div>
     );
@@ -153,7 +145,7 @@ export function App() {
           borderColor: "var(--border)",
         }}
       >
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6 lg:flex-nowrap">
           <a
             href="#practice"
             onClick={(e) => {
@@ -168,14 +160,14 @@ export function App() {
 
           <nav
             aria-label="Primary navigation"
-            className="order-3 flex w-full flex-wrap items-center justify-between gap-0.5 sm:justify-start sm:gap-1.5 md:order-2 md:w-auto"
+            className="order-3 flex w-full flex-wrap items-center justify-start gap-1 md:order-2 md:w-auto md:flex-nowrap md:gap-1"
           >
             {NAV_ITEMS.map(({ id, label, Icon }) => {
               const active = tab === id;
               return (
                 <button
                   key={id}
-                  className={`ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 text-type-sm font-medium sm:gap-2 sm:px-3 ${active ? "bauhaus-btn-primary" : "border border-transparent"}`}
+                  className={`ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 text-type-sm font-medium sm:gap-1.5 sm:px-2.5 ${active ? "bauhaus-btn-primary" : "border border-transparent"}`}
                   type="button"
                   onClick={() => setTab(id)}
                   aria-current={active ? "page" : undefined}
@@ -216,6 +208,7 @@ export function App() {
             activeStage={activeStage}
             onStageChange={setActiveStage}
             onExerciseCompleted={() => refreshStats()}
+            onOpenHub={() => setTab("hub")}
           />
         )}
 
@@ -297,6 +290,12 @@ export function App() {
               setRoadmapKey((k) => k + 1);
               refreshStats();
             }}
+          />
+        )}
+        {tab === "hub" && (
+          <KnowledgeHub
+            activeStage={activeStage}
+            onOpenResources={() => setTab("textbooks")}
           />
         )}
       </main>

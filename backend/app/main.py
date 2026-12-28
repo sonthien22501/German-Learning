@@ -18,6 +18,17 @@ from app.nlp.german_tagger import annotate_german_text
 from app.services.exam_service import start_exam, submit_exam
 from app.services.exercise_engine import get_next_exercise, submit_exercise
 from app.services.gemini_client import GeminiClient
+from app.services.knowledge_service import (
+    create_knowledge_item,
+    create_resource,
+    delete_knowledge_item,
+    delete_resource,
+    get_random_knowledge,
+    list_knowledge,
+    list_resources,
+    update_knowledge_item,
+    update_resource,
+)
 from app.services.pdf_ingestor import (
     VALID_PAGE_STATUSES,
     discover_and_register_books,
@@ -141,6 +152,60 @@ class TextbookIngestRequest(BaseModel):
     force: bool = False
     retry_failed: bool = False
     use_gemini: bool = False
+
+
+class KnowledgeCreateRequest(BaseModel):
+    category: str = "personal_note"
+    stage_code: str = "ALL"
+    title_en: str = ""
+    title_vi: str = ""
+    body_en: str = ""
+    body_vi: str = ""
+    example_de: str = ""
+    example_en: str = ""
+    example_vi: str = ""
+    tags: list[str] = Field(default_factory=list)
+    is_pinned: bool = False
+
+
+class KnowledgeUpdateRequest(BaseModel):
+    category: str | None = None
+    stage_code: str | None = None
+    title_en: str | None = None
+    title_vi: str | None = None
+    body_en: str | None = None
+    body_vi: str | None = None
+    example_de: str | None = None
+    example_en: str | None = None
+    example_vi: str | None = None
+    tags: list[str] | None = None
+    is_pinned: bool | None = None
+
+
+class ResourceCreateRequest(BaseModel):
+    category: str = ""
+    level_range: str = "A1-B2"
+    title: str = ""
+    url: str = ""
+    description_en: str = ""
+    description_vi: str = ""
+    how_to_use_en: str = ""
+    how_to_use_vi: str = ""
+    is_free: bool = True
+    is_bookmarked: bool = False
+
+
+class ResourceUpdateRequest(BaseModel):
+    category: str | None = None
+    level_range: str | None = None
+    title: str | None = None
+    url: str | None = None
+    description_en: str | None = None
+    description_vi: str | None = None
+    how_to_use_en: str | None = None
+    how_to_use_vi: str | None = None
+    is_free: bool | None = None
+    is_bookmarked: bool | None = None
 
 
 @app.get("/api/health")
@@ -366,6 +431,20 @@ def api_daemon_ticker() -> dict[str, Any]:
             (next_idx, datetime.now(timezone.utc).isoformat()),
         )
         conn.commit()
+        tip_payload: dict[str, Any] | None = None
+        try:
+            rand_tip = get_random_knowledge(conn, annotate=False)
+            tip_payload = {
+                "id": rand_tip["id"],
+                "category": rand_tip["category"],
+                "title_en": rand_tip["title_en"],
+                "title_vi": rand_tip["title_vi"],
+                "body_en": rand_tip["body_en"],
+                "body_vi": rand_tip["body_vi"],
+                "example_de": rand_tip["example_de"],
+            }
+        except LookupError:
+            tip_payload = None
         return {
             "vocab_id": item["id"],
             "article": item["article"] or "",
@@ -377,6 +456,7 @@ def api_daemon_ticker() -> dict[str, Any]:
             "example_de": item["example_de"],
             "example_en": item["example_en"],
             "example_vi": item["example_vi"],
+            "tip": tip_payload,
         }
 
 
@@ -527,6 +607,127 @@ def api_textbook_ingest(book_id: str, payload: TextbookIngestRequest) -> dict[st
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/knowledge")
+def api_knowledge_list(
+    category: str | None = Query(default=None),
+    stage: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    pinned_only: bool = Query(default=False),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return list_knowledge(
+            conn,
+            category=category or None,
+            stage=stage or None,
+            search=search or None,
+            pinned_only=pinned_only,
+        )
+
+
+@app.get("/api/knowledge/random")
+def api_knowledge_random(
+    category: str | None = Query(default=None),
+    stage: str | None = Query(default=None),
+    exclude_id: str | None = Query(default=None),
+    pinned_only: bool = Query(default=False),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return get_random_knowledge(
+                conn,
+                category=category or None,
+                stage=stage or None,
+                exclude_id=exclude_id or None,
+                pinned_only=pinned_only,
+                annotate=True,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/knowledge", status_code=201)
+def api_knowledge_create(payload: KnowledgeCreateRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return create_knowledge_item(conn, payload.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.patch("/api/knowledge/{item_id}")
+def api_knowledge_update(item_id: str, payload: KnowledgeUpdateRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return update_knowledge_item(conn, item_id, payload.model_dump(exclude_unset=True))
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/knowledge/{item_id}")
+def api_knowledge_delete(item_id: str) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return delete_knowledge_item(conn, item_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.get("/api/resources")
+def api_resources_list(
+    category: str | None = Query(default=None),
+    level: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    bookmarked_only: bool = Query(default=False),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return list_resources(
+            conn,
+            category=category or None,
+            level=level or None,
+            search=search or None,
+            bookmarked_only=bookmarked_only,
+        )
+
+
+@app.post("/api/resources", status_code=201)
+def api_resources_create(payload: ResourceCreateRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return create_resource(conn, payload.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.patch("/api/resources/{resource_id}")
+def api_resources_update(resource_id: str, payload: ResourceUpdateRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return update_resource(conn, resource_id, payload.model_dump(exclude_unset=True))
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/resources/{resource_id}")
+def api_resources_delete(resource_id: str) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return delete_resource(conn, resource_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 _FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"

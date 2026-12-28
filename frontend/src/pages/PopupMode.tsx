@@ -7,6 +7,7 @@ import {
   submitExercise,
 } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
+import { RandomTipSpotlight } from "../components/RandomTipSpotlight";
 import { UmlautBar } from "../components/UmlautBar";
 import type {
   ExerciseResponse,
@@ -329,6 +330,8 @@ export function PopupMode({ activeStage }: PopupModeProps) {
           </p>
         )}
       </div>
+
+      <RandomTipSpotlight compact stage={activeStage} />
     </div>
   );
 }
