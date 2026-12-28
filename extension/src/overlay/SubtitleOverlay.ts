@@ -4,6 +4,7 @@ import {
   type EnrichedCue,
   type ExtensionSettings,
   type GrammarRole,
+  type SubtitlePlacement,
 } from "../types";
 
 export interface SubtitleOverlayCallbacks {
@@ -15,21 +16,35 @@ export interface SubtitleOverlayCallbacks {
     cue: EnrichedCue,
   ) => Promise<{ already_saved: boolean }>;
   onToggleEnabled: () => void;
+  onChangePlacement?: (placement: SubtitlePlacement) => void;
+  onToggleAllArticles?: () => void;
+  onReplayCue?: () => void;
 }
 
+const PLACEMENT_OPTIONS: Array<{ value: SubtitlePlacement; label: string }> = [
+  { value: "below", label: "Below" },
+  { value: "side", label: "Side" },
+  { value: "overlay", label: "Video" },
+];
+
 const OVERLAY_STYLES = `
-:host {
+:host,
+:host([data-theme="dark"]) {
   --dc-bg-rgb: 12, 16, 24;
   --dc-opacity: 0.88;
-  --dc-surface: #171c26;
+  --dc-surface: #181b22;
+  --dc-dock-bg: #181b22;
   --dc-border: rgba(255, 255, 255, 0.14);
   --dc-text: #f4f6fa;
   --dc-muted: #c7d0df;
   --dc-en: #cbd5e1;
   --dc-vi: #fde68a;
-  --dc-accent: #3b82f6;
-  --dc-accent-hover: #2563eb;
+  --dc-accent: #2563eb;
+  --dc-accent-hover: #1d4ed8;
   --dc-accent-ink: #ffffff;
+  --dc-btn-bg: rgba(255, 255, 255, 0.08);
+  --dc-btn-hover: rgba(255, 255, 255, 0.14);
+  --dc-seg-bg: rgba(255, 255, 255, 0.06);
 
   --dc-der-ink: #93c5fd;
   --dc-der-bg: #172554;
@@ -52,6 +67,7 @@ const OVERLAY_STYLES = `
   --dc-ok-bg: #064e3b;
   --dc-warn-ink: #fcd34d;
   --dc-warn-bg: #451a03;
+  --dc-warn-border: rgba(252, 211, 77, 0.35);
 
   --dc-font-de: 1.1875rem;
   --dc-font-sub: 0.9375rem;
@@ -64,6 +80,63 @@ const OVERLAY_STYLES = `
   pointer-events: none;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums;
+}
+
+:host([data-theme="light"]) {
+  --dc-surface: #ffffff;
+  --dc-dock-bg: #ffffff;
+  --dc-border: #e2e8f0;
+  --dc-text: #0f172a;
+  --dc-muted: #475569;
+  --dc-en: #334155;
+  --dc-vi: #92400e;
+  --dc-accent: #2563eb;
+  --dc-accent-hover: #1d4ed8;
+  --dc-accent-ink: #ffffff;
+  --dc-btn-bg: #f1f5f9;
+  --dc-btn-hover: #e2e8f0;
+  --dc-seg-bg: #f8fafc;
+
+  --dc-der-ink: #1d4ed8;
+  --dc-der-bg: #eff6ff;
+  --dc-der-border: #93c5fd;
+
+  --dc-die-ink: #be123c;
+  --dc-die-bg: #fff1f2;
+  --dc-die-border: #fda4af;
+
+  --dc-das-ink: #047857;
+  --dc-das-bg: #ecfdf5;
+  --dc-das-border: #6ee7b7;
+
+  --dc-role-modal-ink: #92400e;
+  --dc-role-subord-ink: #6d28d9;
+  --dc-role-sep-ink: #0f766e;
+  --dc-role-case-ink: #1d4ed8;
+
+  --dc-ok-ink: #047857;
+  --dc-ok-bg: #ecfdf5;
+  --dc-warn-ink: #92400e;
+  --dc-warn-bg: #fef3c7;
+  --dc-warn-border: #fcd34d;
+}
+
+:host([data-mode="below"]),
+:host([data-mode="side"]) {
+  position: relative;
+  inset: auto;
+  display: block;
+  width: 100%;
+  z-index: 20;
+  pointer-events: auto;
+}
+
+:host([data-mode="below"]) {
+  margin: 12px 0;
+}
+
+:host([data-mode="side"]) {
+  margin: 0 0 16px 0;
 }
 
 :host([data-size="sm"]) {
@@ -95,6 +168,17 @@ const OVERLAY_STYLES = `
   pointer-events: none;
 }
 
+:host([data-mode="below"]) .dc-stage,
+:host([data-mode="side"]) .dc-stage {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  width: 100%;
+  align-items: stretch;
+  pointer-events: auto;
+}
+
 .dc-card {
   pointer-events: auto;
   max-width: 100%;
@@ -112,6 +196,120 @@ const OVERLAY_STYLES = `
   gap: 4px;
 }
 
+:host([data-mode="below"]) .dc-card,
+:host([data-mode="side"]) .dc-card {
+  width: 100%;
+  padding: 12px 16px;
+  background: var(--dc-dock-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  gap: 10px;
+}
+
+.dc-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--dc-border);
+}
+
+.dc-dock-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dc-dock-brand {
+  font-size: var(--dc-font-sm);
+  font-weight: 700;
+  color: var(--dc-muted);
+  letter-spacing: 0.01em;
+}
+
+.dc-dock-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dc-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--dc-seg-bg);
+  border: 1px solid var(--dc-border);
+}
+
+.dc-seg-btn {
+  appearance: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dc-muted);
+  font: inherit;
+  font-size: var(--dc-font-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 160ms var(--dc-ease), color 160ms var(--dc-ease);
+}
+
+.dc-seg-btn:hover {
+  color: var(--dc-text);
+  background: var(--dc-btn-hover);
+}
+
+.dc-seg-btn[aria-pressed="true"] {
+  background: var(--dc-accent);
+  color: var(--dc-accent-ink);
+}
+
+.dc-seg-btn:focus-visible {
+  outline: 2px solid var(--dc-accent);
+  outline-offset: 2px;
+}
+
+.dc-cue-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+:host([data-mode="below"]) .dc-cue-body {
+  min-height: 96px;
+  justify-content: center;
+  text-align: center;
+}
+
+:host([data-mode="side"]) .dc-cue-body {
+  min-height: 120px;
+  justify-content: center;
+  text-align: left;
+}
+
+.dc-cue-stale {
+  opacity: 0.68;
+  transition: opacity 180ms var(--dc-ease);
+}
+
+.dc-empty-hint {
+  margin: 0;
+  font-size: var(--dc-font-sub);
+  color: var(--dc-muted);
+  font-weight: 400;
+}
+
 .dc-line-de {
   font-size: var(--dc-font-de);
   line-height: 1.45;
@@ -122,6 +320,10 @@ const OVERLAY_STYLES = `
   justify-content: center;
   align-items: baseline;
   gap: 2px 5px;
+}
+
+:host([data-mode="side"]) .dc-line-de {
+  justify-content: flex-start;
 }
 
 .dc-line-vi {
@@ -226,13 +428,14 @@ const OVERLAY_STYLES = `
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: 3px 10px;
   border-radius: 999px;
   background: var(--dc-warn-bg);
   color: var(--dc-warn-ink);
-  border: 1px solid rgba(252, 211, 77, 0.35);
+  border: 1px solid var(--dc-warn-border);
   font-size: var(--dc-font-sm);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .dc-popover {
@@ -249,6 +452,17 @@ const OVERLAY_STYLES = `
   gap: 10px;
   text-align: left;
   transition: opacity 160ms var(--dc-ease), transform 160ms var(--dc-ease);
+}
+
+:host([data-mode="below"]) .dc-popover,
+:host([data-mode="side"]) .dc-popover {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--dc-border);
+  border-radius: 0;
+  padding: 12px 0 2px;
+  background: transparent;
+  box-shadow: none;
 }
 
 .dc-popover-head {
@@ -316,18 +530,34 @@ const OVERLAY_STYLES = `
   padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid var(--dc-border);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--dc-btn-bg);
   color: var(--dc-text);
   font: inherit;
   font-size: var(--dc-font-sm);
   font-weight: 600;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
-  transition: background-color 160ms var(--dc-ease), border-color 160ms var(--dc-ease), transform 160ms var(--dc-ease);
+  transition: background-color 160ms var(--dc-ease), border-color 160ms var(--dc-ease), transform 160ms var(--dc-ease), color 160ms var(--dc-ease);
+}
+
+.dc-dock-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+}
+
+.dc-dock-btn[aria-pressed="true"] {
+  border-color: var(--dc-accent);
+  color: var(--dc-accent-ink);
+  background: var(--dc-accent);
 }
 
 .dc-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--dc-btn-hover);
+}
+
+.dc-dock-btn[aria-pressed="true"]:hover {
+  background: var(--dc-accent-hover);
 }
 
 .dc-btn:focus-visible {
@@ -373,7 +603,7 @@ const OVERLAY_STYLES = `
 
 .dc-btn-close:hover,
 .dc-btn-close:focus-visible {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--dc-btn-hover);
   color: var(--dc-text);
   outline: 2px solid var(--dc-accent);
   outline-offset: 1px;
@@ -386,7 +616,9 @@ const OVERLAY_STYLES = `
 @media (prefers-reduced-motion: reduce) {
   .dc-token-noun,
   .dc-popover,
-  .dc-btn {
+  .dc-btn,
+  .dc-seg-btn,
+  .dc-cue-stale {
     transition: none;
   }
 }
@@ -444,10 +676,14 @@ export class SubtitleOverlay {
   private readonly stage: HTMLDivElement;
   private readonly callbacks: SubtitleOverlayCallbacks;
   private settings: ExtensionSettings = { ...DEFAULT_SETTINGS };
+  private mode: SubtitlePlacement = "overlay";
+  private theme: "dark" | "light" = "dark";
   private offline = false;
   private currentCue: EnrichedCue | null = null;
+  private lastCue: EnrichedCue | null = null;
   private inspected: { token: AnnotatedToken; cue: EnrichedCue } | null = null;
   private offlinePillEl: HTMLDivElement | null = null;
+  private dockLeftEl: HTMLDivElement | null = null;
   private popoverEl: HTMLDivElement | null = null;
   private cardEl: HTMLDivElement | null = null;
   private readonly handleKeyDown: (e: KeyboardEvent) => void;
@@ -456,6 +692,8 @@ export class SubtitleOverlay {
     this.callbacks = callbacks;
     this.host = document.createElement("div");
     this.host.setAttribute("data-dc-overlay", "true");
+    this.host.setAttribute("data-mode", this.mode);
+    this.host.setAttribute("data-theme", this.theme);
     this.root = this.host.attachShadow({ mode: "open" });
 
     const style = document.createElement("style");
@@ -477,11 +715,44 @@ export class SubtitleOverlay {
     document.addEventListener("keydown", this.handleKeyDown);
   }
 
+  private isDocked(): boolean {
+    return this.mode === "below" || this.mode === "side";
+  }
+
   private applyHostTokens(): void {
     this.host.setAttribute("data-size", this.settings.fontSize);
+    this.host.setAttribute("data-mode", this.mode);
+    this.host.setAttribute("data-theme", this.theme);
     const clampedOpacity = Math.min(1, Math.max(0.35, this.settings.opacity));
     this.host.style.setProperty("--dc-opacity", String(clampedOpacity));
     this.stage.classList.toggle("dc-hidden", !this.settings.enabled);
+  }
+
+  remount(
+    parent: HTMLElement,
+    mode: SubtitlePlacement,
+    position: "prepend" | "append" = "append",
+  ): void {
+    this.mode = mode;
+    if (position === "prepend") {
+      parent.insertBefore(this.host, parent.firstChild);
+    } else {
+      parent.appendChild(this.host);
+    }
+    this.applyHostTokens();
+    this.render();
+  }
+
+  setTheme(theme: "dark" | "light"): void {
+    this.theme = theme;
+    this.host.setAttribute("data-theme", theme);
+  }
+
+  clearHistory(): void {
+    this.lastCue = null;
+    if (this.isDocked() && !this.currentCue) {
+      this.render();
+    }
   }
 
   updateSettings(settings: ExtensionSettings): void {
@@ -497,6 +768,9 @@ export class SubtitleOverlay {
 
   renderCue(cue: EnrichedCue | null): void {
     this.currentCue = cue;
+    if (cue) {
+      this.lastCue = cue;
+    }
     this.render();
   }
 
@@ -516,73 +790,215 @@ export class SubtitleOverlay {
   }
 
   private renderOfflinePill(): void {
-    if (this.offline) {
-      if (!this.offlinePillEl) {
-        const pill = document.createElement("div");
-        pill.className = "dc-offline-pill";
-        pill.setAttribute("role", "status");
-        pill.appendChild(
-          createSvgIcon([
-            "M2 2l20 20",
-            "M8.5 16.5a5 5 0 0 1 7 0",
-            "M5 13a10 10 0 0 1 5.17-2.69",
-            "M19 13a10 10 0 0 0-2.06-1.48",
-          ]),
-        );
-        const label = document.createElement("span");
-        label.textContent = "Local Brain offline";
-        pill.appendChild(label);
-        this.offlinePillEl = pill;
-        this.stage.insertBefore(pill, this.stage.firstChild);
+    if (!this.offline) {
+      if (this.offlinePillEl) {
+        this.offlinePillEl.remove();
+        this.offlinePillEl = null;
       }
-    } else if (this.offlinePillEl) {
-      this.offlinePillEl.remove();
-      this.offlinePillEl = null;
+      return;
+    }
+
+    if (!this.offlinePillEl) {
+      const pill = document.createElement("div");
+      pill.className = "dc-offline-pill";
+      pill.setAttribute("role", "status");
+      pill.appendChild(
+        createSvgIcon([
+          "M2 2l20 20",
+          "M8.5 16.5a5 5 0 0 1 7 0",
+          "M5 13a10 10 0 0 1 5.17-2.69",
+          "M19 13a10 10 0 0 0-2.06-1.48",
+        ]),
+      );
+      const label = document.createElement("span");
+      label.textContent = "Local Brain offline";
+      pill.appendChild(label);
+      this.offlinePillEl = pill;
+    }
+
+    if (this.isDocked() && this.dockLeftEl) {
+      if (this.offlinePillEl.parentElement !== this.dockLeftEl) {
+        this.dockLeftEl.appendChild(this.offlinePillEl);
+      }
+    } else if (this.offlinePillEl.parentElement !== this.stage) {
+      this.stage.insertBefore(this.offlinePillEl, this.stage.firstChild);
     }
   }
 
-  private render(): void {
-    this.renderOfflinePill();
+  private renderDockHeader(): HTMLDivElement {
+    const header = document.createElement("div");
+    header.className = "dc-dock-header";
 
-    if (this.cardEl) {
-      this.cardEl.remove();
-      this.cardEl = null;
+    const left = document.createElement("div");
+    left.className = "dc-dock-left";
+    const brand = document.createElement("span");
+    brand.className = "dc-dock-brand";
+    brand.textContent = "DeutschCompanion";
+    left.appendChild(brand);
+    this.dockLeftEl = left;
+
+    const controls = document.createElement("div");
+    controls.className = "dc-dock-controls";
+
+    const seg = document.createElement("div");
+    seg.className = "dc-seg";
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "Subtitle placement");
+
+    for (const option of PLACEMENT_OPTIONS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dc-seg-btn";
+      btn.setAttribute("data-placement", option.value);
+      btn.setAttribute("aria-pressed", String(this.mode === option.value));
+      btn.textContent = option.label;
+      btn.addEventListener("click", () => {
+        this.callbacks.onChangePlacement?.(option.value);
+      });
+      seg.appendChild(btn);
     }
+    controls.appendChild(seg);
 
-    const cue = this.currentCue;
-    if (!cue || !this.settings.enabled) return;
+    const articlesBtn = document.createElement("button");
+    articlesBtn.type = "button";
+    articlesBtn.className = "dc-btn dc-dock-btn dc-btn-articles";
+    articlesBtn.setAttribute(
+      "aria-pressed",
+      String(this.settings.showAllArticles),
+    );
+    articlesBtn.setAttribute("aria-label", "Toggle all noun articles");
+    articlesBtn.title = "Toggle all articles (Alt+A)";
+    articlesBtn.textContent = "[der/die/das]";
+    articlesBtn.addEventListener("click", () => {
+      this.callbacks.onToggleAllArticles?.();
+    });
+    controls.appendChild(articlesBtn);
 
+    const replayBtn = document.createElement("button");
+    replayBtn.type = "button";
+    replayBtn.className = "dc-btn dc-dock-btn dc-btn-replay";
+    replayBtn.setAttribute("aria-label", "Replay current line");
+    replayBtn.title = "Replay current line (Alt+←)";
+    replayBtn.appendChild(
+      createSvgIcon(["M3 12a9 9 0 1 0 3-6.7L3 8", "M3 3v5h5"]),
+    );
+    const replayLabel = document.createElement("span");
+    replayLabel.textContent = "Replay";
+    replayBtn.appendChild(replayLabel);
+    replayBtn.addEventListener("click", () => {
+      this.callbacks.onReplayCue?.();
+    });
+    controls.appendChild(replayBtn);
+
+    header.appendChild(left);
+    header.appendChild(controls);
+    return header;
+  }
+
+  private appendCueContent(container: HTMLElement, cue: EnrichedCue): boolean {
     const hasDE = this.settings.showDE && Boolean(cue.text_de.trim());
     const hasVI = this.settings.showVI && Boolean(cue.text_vi.trim());
     const hasEN = this.settings.showEN && Boolean(cue.text_en.trim());
-    if (!hasDE && !hasVI && !hasEN) return;
-
-    const card = document.createElement("div");
-    card.className = "dc-card";
+    if (!hasDE && !hasVI && !hasEN) return false;
 
     if (hasDE) {
       const deLine = document.createElement("div");
       deLine.className = "dc-line-de";
       this.appendGermanTokens(deLine, cue);
-      card.appendChild(deLine);
+      container.appendChild(deLine);
     }
 
     if (hasVI) {
       const viLine = document.createElement("div");
       viLine.className = "dc-line-vi";
       viLine.textContent = cue.text_vi;
-      card.appendChild(viLine);
+      container.appendChild(viLine);
     }
 
     if (hasEN) {
       const enLine = document.createElement("div");
       enLine.className = "dc-line-en";
       enLine.textContent = cue.text_en;
-      card.appendChild(enLine);
+      container.appendChild(enLine);
+    }
+
+    return true;
+  }
+
+  private attachPopover(): void {
+    if (!this.inspected || !this.popoverEl) return;
+    if (this.isDocked() && this.cardEl) {
+      this.cardEl.appendChild(this.popoverEl);
+    } else if (this.cardEl) {
+      this.stage.insertBefore(this.popoverEl, this.cardEl);
+    } else {
+      this.stage.appendChild(this.popoverEl);
+    }
+  }
+
+  private render(): void {
+    if (this.popoverEl && this.popoverEl.parentElement) {
+      this.popoverEl.remove();
+    }
+    if (this.cardEl) {
+      this.cardEl.remove();
+      this.cardEl = null;
+    }
+    this.dockLeftEl = null;
+
+    if (!this.settings.enabled) {
+      this.renderOfflinePill();
+      return;
+    }
+
+    if (this.isDocked()) {
+      const card = document.createElement("div");
+      card.className = "dc-card";
+      card.appendChild(this.renderDockHeader());
+
+      const body = document.createElement("div");
+      body.className = "dc-cue-body";
+
+      const displayCue = this.currentCue ?? this.lastCue;
+      if (displayCue) {
+        if (!this.currentCue) {
+          body.classList.add("dc-cue-stale");
+        }
+        this.appendCueContent(body, displayCue);
+      } else {
+        const hint = document.createElement("p");
+        hint.className = "dc-empty-hint";
+        hint.textContent =
+          "Waiting for German captions (turn on YouTube CC if needed)";
+        body.appendChild(hint);
+      }
+
+      card.appendChild(body);
+      this.cardEl = card;
+      this.stage.appendChild(card);
+      this.renderOfflinePill();
+      this.attachPopover();
+      return;
+    }
+
+    this.renderOfflinePill();
+
+    const cue = this.currentCue;
+    if (!cue) {
+      this.attachPopover();
+      return;
+    }
+
+    const card = document.createElement("div");
+    card.className = "dc-card";
+    if (!this.appendCueContent(card, cue)) {
+      this.attachPopover();
+      return;
     }
 
     this.cardEl = card;
     this.stage.appendChild(card);
+    this.attachPopover();
   }
 
   private appendGermanTokens(container: HTMLElement, cue: EnrichedCue): void {
@@ -752,10 +1168,6 @@ export class SubtitleOverlay {
     pop.appendChild(actions);
 
     this.popoverEl = pop;
-    if (this.cardEl) {
-      this.stage.insertBefore(pop, this.cardEl);
-    } else {
-      this.stage.appendChild(pop);
-    }
+    this.attachPopover();
   }
 }

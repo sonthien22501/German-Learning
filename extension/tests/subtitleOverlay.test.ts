@@ -297,4 +297,140 @@ describe("SubtitleOverlay", () => {
     overlay.setOffline(false);
     expect(host.shadowRoot!.querySelector(".dc-offline-pill")).toBeNull();
   });
+
+  it("renders docked below/side mode with waiting hint, stale cue, inline inspector, and header controls", () => {
+    const onChangePlacement = vi.fn();
+    const onToggleAllArticles = vi.fn();
+    const onReplayCue = vi.fn();
+
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+      onChangePlacement,
+      onToggleAllArticles,
+      onReplayCue,
+    });
+
+    const dockParent = document.createElement("div");
+    const existingTitle = document.createElement("h1");
+    existingTitle.textContent = "Video Title";
+    dockParent.appendChild(existingTitle);
+    document.body.appendChild(dockParent);
+
+    overlay.remount(dockParent, "below", "prepend");
+    const host = dockParent.firstElementChild as HTMLElement;
+    expect(host.getAttribute("data-mode")).toBe("below");
+    expect(dockParent.lastElementChild).toBe(existingTitle);
+
+    const root = host.shadowRoot!;
+    expect(root.querySelector(".dc-empty-hint")?.textContent).toContain(
+      "Waiting for German captions",
+    );
+
+    // Header controls: placement segmented group, articles toggle, replay
+    const segGroup = root.querySelector(
+      '[role="group"][aria-label="Subtitle placement"]',
+    );
+    expect(segGroup).not.toBeNull();
+    const belowBtn = root.querySelector(
+      '[data-placement="below"]',
+    ) as HTMLButtonElement;
+    const sideBtn = root.querySelector(
+      '[data-placement="side"]',
+    ) as HTMLButtonElement;
+    expect(belowBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sideBtn.getAttribute("aria-pressed")).toBe("false");
+    sideBtn.click();
+    expect(onChangePlacement).toHaveBeenCalledWith("side");
+
+    const articlesBtn = root.querySelector(
+      ".dc-btn-articles",
+    ) as HTMLButtonElement;
+    articlesBtn.click();
+    expect(onToggleAllArticles).toHaveBeenCalledTimes(1);
+
+    const replayBtn = root.querySelector(".dc-btn-replay") as HTMLButtonElement;
+    replayBtn.click();
+    expect(onReplayCue).toHaveBeenCalledTimes(1);
+
+    // Render cue, then gap (null) -> keeps stale dimmed cue
+    overlay.renderCue(makeCue());
+    expect(root.querySelector(".dc-empty-hint")).toBeNull();
+    expect(root.querySelector(".dc-cue-stale")).toBeNull();
+
+    overlay.renderCue(null);
+    const stale = root.querySelector(".dc-cue-stale");
+    expect(stale).not.toBeNull();
+    expect(stale?.textContent).toContain("Buch");
+
+    // Clicking noun inside stale cue opens inline inspector INSIDE .dc-card
+    const nounBtn = stale!.querySelector(
+      "button.dc-token-noun",
+    ) as HTMLButtonElement;
+    nounBtn.click();
+    const card = root.querySelector(".dc-card")!;
+    const popover = card.querySelector(".dc-popover");
+    expect(popover).not.toBeNull();
+
+    // Remounting preserves open inspector state without losing popover
+    const sideParent = document.createElement("div");
+    document.body.appendChild(sideParent);
+    overlay.remount(sideParent, "side", "prepend");
+    expect(host.parentElement).toBe(sideParent);
+    expect(host.getAttribute("data-mode")).toBe("side");
+    expect(root.querySelector(".dc-card .dc-popover")).not.toBeNull();
+
+    // Theme switching
+    overlay.setTheme("light");
+    expect(host.getAttribute("data-theme")).toBe("light");
+    overlay.setTheme("dark");
+    expect(host.getAttribute("data-theme")).toBe("dark");
+
+    // Offline pill lives inline inside dock header in docked mode
+    overlay.setOffline(true);
+    expect(
+      root.querySelector(".dc-dock-header .dc-offline-pill"),
+    ).not.toBeNull();
+
+    // Clearing history removes stale cue and restores waiting hint
+    overlay.closeInspector();
+    overlay.clearHistory();
+    expect(root.querySelector(".dc-cue-stale")).toBeNull();
+    expect(root.querySelector(".dc-empty-hint")?.textContent).toContain(
+      "Waiting for German captions",
+    );
+
+    overlay.destroy();
+  });
+
+  it("remounts into overlay mode cleanly keeping floating popover outside card", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+
+    overlay.remount(parent, "below", "prepend");
+    overlay.renderCue(makeCue());
+    (root.querySelector("button.dc-token-noun") as HTMLButtonElement).click();
+    expect(root.querySelector(".dc-card .dc-popover")).not.toBeNull();
+
+    overlay.remount(parent, "overlay", "append");
+    expect(host.getAttribute("data-mode")).toBe("overlay");
+    expect(root.querySelector(".dc-card .dc-popover")).toBeNull();
+    expect(root.querySelector(".dc-stage > .dc-popover")).not.toBeNull();
+
+    // Overlay mode hides card between cues
+    overlay.renderCue(null);
+    expect(root.querySelector(".dc-card")).toBeNull();
+
+    overlay.destroy();
+  });
 });

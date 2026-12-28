@@ -9,6 +9,7 @@ import type {
   ExtensionSettings,
   RawCue,
   SaveVocabResponse,
+  SubtitlePlacement,
 } from "../types";
 import {
   alignParallelTracks,
@@ -111,12 +112,16 @@ export class YouTubeSubtitleController {
   private overlay: SubtitleOverlay | null = null;
   private player: HTMLElement | null = null;
   private video: HTMLVideoElement | null = null;
+  private mountedParent: HTMLElement | null = null;
+  private mountedMode: SubtitlePlacement | null = null;
   private cues: EnrichedCue[] = [];
   private activeCueIndex = -1;
+  private lastCue: EnrichedCue | null = null;
   private currentVideoId: string | null = null;
   private navGeneration = 0;
   private pausedByExtension = false;
   private liveObserver: MutationObserver | null = null;
+  private themeObserver: MutationObserver | null = null;
   private liveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private liveRequestSeq = 0;
   private lastLiveText = "";
@@ -124,6 +129,7 @@ export class YouTubeSubtitleController {
   private destroyed = false;
 
   private readonly onTimeUpdate = () => this.syncActiveCue();
+  private readonly onFullscreenChange = () => this.syncMountPlacement();
   private readonly onNavigateEvent = () => {
     const nextId = parseVideoIdFromLocation(this.deps.win.location);
     if (nextId !== this.currentVideoId) {
@@ -155,12 +161,18 @@ export class YouTubeSubtitleController {
         ...this.settings,
         showAllArticles: !this.settings.showAllArticles,
       });
+    } else if (key === "p") {
+      e.preventDefault();
+      const order: SubtitlePlacement[] = ["below", "side", "overlay"];
+      const next =
+        order[(order.indexOf(this.settings.placement) + 1) % order.length];
+      this.updateAndEmitSettings({
+        ...this.settings,
+        placement: next,
+      });
     } else if (e.key === "ArrowLeft") {
-      const cue =
-        this.activeCueIndex >= 0 ? this.cues[this.activeCueIndex] : null;
-      if (cue && this.video) {
+      if (this.replayCurrentCue()) {
         e.preventDefault();
-        this.video.currentTime = Math.max(0, cue.start_ms / 1000);
       }
     }
   };
@@ -174,12 +186,22 @@ export class YouTubeSubtitleController {
     this.ensureStyleTag();
     this.attachToPlayer();
     this.deps.doc.addEventListener("keydown", this.onKeyDown);
+    this.deps.doc.addEventListener("fullscreenchange", this.onFullscreenChange);
     this.deps.win.addEventListener("yt-navigate-finish", this.onNavigateEvent);
     this.deps.win.addEventListener("popstate", this.onNavigateEvent);
+
+    if (typeof MutationObserver !== "undefined") {
+      this.themeObserver = new MutationObserver(() => this.syncTheme());
+      this.themeObserver.observe(this.deps.doc.documentElement, {
+        attributes: true,
+        attributeFilter: ["dark"],
+      });
+    }
 
     // Fallback poll for SPA URL changes when yt-navigate-finish is skipped
     this.urlPollTimer = this.deps.win.setInterval(() => {
       this.attachToPlayer();
+      this.syncMountPlacement();
       const nextId = parseVideoIdFromLocation(this.deps.win.location);
       if (nextId && nextId !== this.currentVideoId) {
         void this.handleNavigate(nextId);
@@ -195,6 +217,7 @@ export class YouTubeSubtitleController {
   applySettings(settings: ExtensionSettings): void {
     this.settings = { ...settings };
     this.overlay?.updateSettings(this.settings);
+    this.syncMountPlacement();
     this.syncNativeCaptionVisibility();
     this.syncToggleButton();
   }
@@ -205,11 +228,14 @@ export class YouTubeSubtitleController {
     this.currentVideoId = videoId;
     this.cues = [];
     this.activeCueIndex = -1;
+    this.lastCue = null;
     this.lastLiveText = "";
     this.stopLiveObserver();
     this.pausedByExtension = false;
     this.overlay?.closeInspector();
+    this.overlay?.clearHistory();
     this.overlay?.renderCue(null);
+    this.syncMountPlacement();
 
     if (!videoId) return;
     this.attachToPlayer();
@@ -295,11 +321,19 @@ export class YouTubeSubtitleController {
     this.destroyed = true;
     this.navGeneration += 1;
     this.stopLiveObserver();
+    if (this.themeObserver) {
+      this.themeObserver.disconnect();
+      this.themeObserver = null;
+    }
     if (this.urlPollTimer !== null) {
       this.deps.win.clearInterval(this.urlPollTimer);
       this.urlPollTimer = null;
     }
     this.deps.doc.removeEventListener("keydown", this.onKeyDown);
+    this.deps.doc.removeEventListener(
+      "fullscreenchange",
+      this.onFullscreenChange,
+    );
     this.deps.win.removeEventListener(
       "yt-navigate-finish",
       this.onNavigateEvent,
@@ -310,6 +344,8 @@ export class YouTubeSubtitleController {
     this.deps.doc.getElementById(TOGGLE_BTN_ID)?.remove();
     this.overlay?.destroy();
     this.overlay = null;
+    this.mountedParent = null;
+    this.mountedMode = null;
   }
 
   private updateAndEmitSettings(next: ExtensionSettings): void {
@@ -325,6 +361,82 @@ export class YouTubeSubtitleController {
     this.deps.doc.head.appendChild(style);
   }
 
+  private isVisibleMount(el: HTMLElement | null): el is HTMLElement {
+    return Boolean(el && !el.hidden && el.style.display !== "none");
+  }
+
+  private resolveMountTarget(): {
+    parent: HTMLElement;
+    mode: SubtitlePlacement;
+    position: "prepend" | "append";
+  } | null {
+    if (!this.player) return null;
+    if (
+      Boolean(this.deps.doc.fullscreenElement) ||
+      /^\/shorts\//.test(this.deps.win.location.pathname)
+    ) {
+      return { parent: this.player, mode: "overlay", position: "append" };
+    }
+
+    const below = this.deps.doc.getElementById("below");
+    if (this.settings.placement === "side") {
+      const secondaryInner = this.deps.doc.getElementById("secondary-inner");
+      const secondary = this.deps.doc.getElementById("secondary");
+      if (this.isVisibleMount(secondaryInner)) {
+        return { parent: secondaryInner, mode: "side", position: "prepend" };
+      }
+      if (this.isVisibleMount(secondary)) {
+        return { parent: secondary, mode: "side", position: "prepend" };
+      }
+      if (this.isVisibleMount(below)) {
+        return { parent: below, mode: "below", position: "prepend" };
+      }
+      return { parent: this.player, mode: "overlay", position: "append" };
+    }
+
+    if (this.settings.placement === "below") {
+      if (this.isVisibleMount(below)) {
+        return { parent: below, mode: "below", position: "prepend" };
+      }
+      return { parent: this.player, mode: "overlay", position: "append" };
+    }
+
+    return { parent: this.player, mode: "overlay", position: "append" };
+  }
+
+  private syncTheme(): void {
+    if (!this.overlay) return;
+    if (this.mountedMode === "overlay") {
+      this.overlay.setTheme("dark");
+      return;
+    }
+    const isDark = this.deps.doc.documentElement.hasAttribute("dark");
+    this.overlay.setTheme(isDark ? "dark" : "light");
+  }
+
+  private syncMountPlacement(): void {
+    if (!this.overlay) return;
+    const target = this.resolveMountTarget();
+    if (!target) return;
+    if (
+      target.parent !== this.mountedParent ||
+      target.mode !== this.mountedMode
+    ) {
+      this.mountedParent = target.parent;
+      this.mountedMode = target.mode;
+      this.overlay.remount(target.parent, target.mode, target.position);
+    }
+    this.syncTheme();
+  }
+
+  private replayCurrentCue(): boolean {
+    const cue =
+      this.activeCueIndex >= 0 ? this.cues[this.activeCueIndex] : this.lastCue;
+    if (!cue || !this.video) return false;
+    this.video.currentTime = Math.max(0, cue.start_ms / 1000);
+    return true;
+  }
+
   private attachToPlayer(): void {
     const player = this.deps.doc.getElementById("movie_player");
     if (!player) return;
@@ -333,7 +445,14 @@ export class YouTubeSubtitleController {
       this.player?.classList.remove(HIDE_CLASS);
       this.overlay?.destroy();
       this.player = player;
-      this.overlay = new SubtitleOverlay(player, {
+      this.mountedParent = null;
+      this.mountedMode = null;
+      const initialTarget = this.resolveMountTarget() ?? {
+        parent: player,
+        mode: "overlay" as SubtitlePlacement,
+        position: "append" as const,
+      };
+      this.overlay = new SubtitleOverlay(initialTarget.parent, {
         onTokenInspect: () => this.handleTokenInspect(),
         onInspectorClose: () => this.handleInspectorClose(),
         onSpeak: (text) => this.handleSpeak(text),
@@ -343,6 +462,19 @@ export class YouTubeSubtitleController {
             ...this.settings,
             enabled: !this.settings.enabled,
           }),
+        onChangePlacement: (placement) =>
+          this.updateAndEmitSettings({
+            ...this.settings,
+            placement,
+          }),
+        onToggleAllArticles: () =>
+          this.updateAndEmitSettings({
+            ...this.settings,
+            showAllArticles: !this.settings.showAllArticles,
+          }),
+        onReplayCue: () => {
+          this.replayCurrentCue();
+        },
       });
       this.overlay.updateSettings(this.settings);
     }
@@ -354,6 +486,7 @@ export class YouTubeSubtitleController {
       this.video.addEventListener("timeupdate", this.onTimeUpdate);
     }
 
+    this.syncMountPlacement();
     this.syncNativeCaptionVisibility();
     this.ensureToggleButton();
   }
@@ -401,6 +534,9 @@ export class YouTubeSubtitleController {
     const idx = findActiveCue(this.cues, timeMs);
     if (idx === this.activeCueIndex) return;
     this.activeCueIndex = idx;
+    if (idx >= 0) {
+      this.lastCue = this.cues[idx];
+    }
     this.overlay.renderCue(idx >= 0 ? this.cues[idx] : null);
   }
 

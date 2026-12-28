@@ -5,6 +5,7 @@ import {
 } from "../chromeBridge";
 import {
   DEFAULT_SETTINGS,
+  isSubtitlePlacement,
   isValidLocalBackendUrl,
   normalizeBackendUrl,
   type BackgroundRequest,
@@ -68,6 +69,9 @@ export async function initPopup(
   const fontSelect = doc.getElementById(
     "select-fontSize",
   ) as HTMLSelectElement | null;
+  const placementSelect = doc.getElementById(
+    "select-placement",
+  ) as HTMLSelectElement | null;
 
   const syncStudioLink = () => {
     if (studioLink && isValidLocalBackendUrl(settings.backendUrl)) {
@@ -99,6 +103,19 @@ export async function initPopup(
       const value = fontSelect.value;
       if (value === "sm" || value === "md" || value === "lg") {
         settings = { ...settings, fontSize: value as OverlayFontSize };
+        void storage.save(settings);
+      }
+    });
+  }
+
+  if (placementSelect) {
+    placementSelect.value = isSubtitlePlacement(settings.placement)
+      ? settings.placement
+      : "below";
+    placementSelect.addEventListener("change", () => {
+      const value = placementSelect.value;
+      if (isSubtitlePlacement(value)) {
+        settings = { ...settings, placement: value };
         void storage.save(settings);
       }
     });

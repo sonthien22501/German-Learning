@@ -85,6 +85,14 @@ export interface SaveVocabResponse {
 
 export type OverlayFontSize = "sm" | "md" | "lg";
 
+export type SubtitlePlacement = "below" | "side" | "overlay";
+
+export function isSubtitlePlacement(
+  value: unknown,
+): value is SubtitlePlacement {
+  return value === "below" || value === "side" || value === "overlay";
+}
+
 export interface ExtensionSettings {
   enabled: boolean;
   backendUrl: string;
@@ -96,6 +104,7 @@ export interface ExtensionSettings {
   autoPauseOnLookup: boolean;
   hideNativeCaptions: boolean;
   fontSize: OverlayFontSize;
+  placement: SubtitlePlacement;
   opacity: number;
 }
 
@@ -110,6 +119,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   autoPauseOnLookup: true,
   hideNativeCaptions: true,
   fontSize: "md",
+  placement: "below",
   opacity: 0.88,
 };
 

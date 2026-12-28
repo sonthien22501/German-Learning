@@ -446,4 +446,162 @@ describe("YouTubeSubtitleController", () => {
     expect(revokeSpy).toHaveBeenCalledTimes(1);
     expect(revokeSpy).toHaveBeenCalledWith("blob:mock-audio-url");
   });
+
+  it("mounts below video by default, switches to side panel, cycles with Alt+P, and clears history on navigate", async () => {
+    const { video } = setupYouTubeDom();
+    const below = document.createElement("div");
+    below.id = "below";
+    const title = document.createElement("h1");
+    title.textContent = "Video Title";
+    below.appendChild(title);
+    document.body.appendChild(below);
+
+    const secondaryInner = document.createElement("div");
+    secondaryInner.id = "secondary-inner";
+    document.body.appendChild(secondaryInner);
+
+    let currentSettings = { ...DEFAULT_SETTINGS };
+    const onSettingsChange = vi.fn((next) => {
+      currentSettings = next;
+    });
+
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [{ tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: "Buch" }] }],
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: currentSettings,
+      onSettingsChange,
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      sendMessage: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          video_id: "vid1",
+          gemini_enabled: false,
+          cues: [makeEnrichedCue("Buch", 1000, 4000)],
+        },
+      } satisfies BackgroundResponse),
+    });
+
+    controller.start();
+    const host = document.querySelector("[data-dc-overlay]") as HTMLElement;
+    expect(host.parentElement).toBe(below);
+    expect(below.firstElementChild).toBe(host);
+    expect(host.getAttribute("data-mode")).toBe("below");
+    expect(host.getAttribute("data-theme")).toBe("light");
+
+    // Dark attribute sync via MutationObserver
+    document.documentElement.setAttribute("dark", "");
+    await Promise.resolve();
+    expect(host.getAttribute("data-theme")).toBe("dark");
+    document.documentElement.removeAttribute("dark");
+    await Promise.resolve();
+    expect(host.getAttribute("data-theme")).toBe("light");
+
+    // Render cue, then gap leaves stale cue; navigate clears history
+    await controller.handleNavigate("vid1");
+    video.currentTime = 2;
+    video.dispatchEvent(new Event("timeupdate"));
+    video.currentTime = 10;
+    video.dispatchEvent(new Event("timeupdate"));
+    expect(host.shadowRoot!.querySelector(".dc-cue-stale")).not.toBeNull();
+
+    // Alt+P cycles below -> side -> overlay -> below
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "p", altKey: true }),
+    );
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ placement: "side" }),
+    );
+    expect(host.parentElement).toBe(secondaryInner);
+    expect(host.getAttribute("data-mode")).toBe("side");
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "p", altKey: true }),
+    );
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ placement: "overlay" }),
+    );
+    expect(host.parentElement?.id).toBe("movie_player");
+    expect(host.getAttribute("data-mode")).toBe("overlay");
+    expect(host.getAttribute("data-theme")).toBe("dark");
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "p", altKey: true }),
+    );
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ placement: "below" }),
+    );
+    expect(host.parentElement).toBe(below);
+    expect(host.getAttribute("data-mode")).toBe("below");
+
+    // Navigating to a video with no captions clears previous video's stale cue
+    await controller.handleNavigate(null);
+    expect(host.shadowRoot!.querySelector(".dc-cue-stale")).toBeNull();
+    expect(host.shadowRoot!.querySelector(".dc-empty-hint")).not.toBeNull();
+
+    controller.destroy();
+  });
+
+  it("falls back to overlay on missing #below, /shorts/, and fullscreenchange, then restores dock", () => {
+    const { player } = setupYouTubeDom();
+    const originalPath = window.location.pathname;
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: { ...DEFAULT_SETTINGS, placement: "below" },
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(""),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage: vi.fn().mockResolvedValue({ ok: false, error: "off" }),
+    });
+
+    // Missing #below -> overlay fallback
+    controller.start();
+    const host = document.querySelector("[data-dc-overlay]") as HTMLElement;
+    expect(host.parentElement).toBe(player);
+    expect(host.getAttribute("data-mode")).toBe("overlay");
+    expect(host.getAttribute("data-theme")).toBe("dark");
+
+    // #below appears -> snaps into #below
+    const below = document.createElement("div");
+    below.id = "below";
+    document.body.appendChild(below);
+    controller.applySettings({ ...DEFAULT_SETTINGS, placement: "below" });
+    expect(host.parentElement).toBe(below);
+    expect(host.getAttribute("data-mode")).toBe("below");
+
+    // Enter fullscreen -> overlay with dark theme
+    Object.defineProperty(document, "fullscreenElement", {
+      value: player,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("fullscreenchange"));
+    expect(host.parentElement).toBe(player);
+    expect(host.getAttribute("data-mode")).toBe("overlay");
+    expect(host.getAttribute("data-theme")).toBe("dark");
+
+    // Exit fullscreen -> restores #below
+    Object.defineProperty(document, "fullscreenElement", {
+      value: null,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("fullscreenchange"));
+    expect(host.parentElement).toBe(below);
+    expect(host.getAttribute("data-mode")).toBe("below");
+
+    // Shorts URL -> overlay fallback
+    window.history.replaceState({}, "", "/shorts/abc123");
+    controller.applySettings({ ...DEFAULT_SETTINGS, placement: "below" });
+    expect(host.parentElement).toBe(player);
+    expect(host.getAttribute("data-mode")).toBe("overlay");
+
+    window.history.replaceState({}, "", originalPath);
+    controller.destroy();
+  });
 });
