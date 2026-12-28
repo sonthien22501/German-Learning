@@ -49,6 +49,7 @@ from app.services.pronunciation import (
     whisper_available,
 )
 from app.services.subtitle_service import enrich_subtitles, save_vocab_item
+from app.services.vocab_expand_service import expand_stage_vocab
 
 DEFAULT_DB_PATH = Path.home() / ".local" / "share" / "deutsch-companion" / "deutsch_companion.db"
 REQUIRED_SNOOZE_WORDS = 3
@@ -164,6 +165,12 @@ class SaveVocabRequest(BaseModel):
     example_en: str = ""
     example_vi: str = ""
     stage_code: str | None = None
+
+
+class VocabExpandRequest(BaseModel):
+    stage_code: str = "A1.1"
+    topic: str = "Everyday life"
+    count: int = Field(default=15, ge=1, le=20)
 
 
 class TextbookIngestRequest(BaseModel):
@@ -378,18 +385,44 @@ def api_vocab_save(payload: SaveVocabRequest) -> dict[str, Any]:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/vocab/expand")
+def api_vocab_expand(payload: VocabExpandRequest) -> dict[str, Any]:
+    gemini = GeminiClient()
+    with _open_db() as conn:
+        try:
+            return expand_stage_vocab(
+                conn,
+                stage_code=payload.stage_code,
+                topic=payload.topic,
+                count=payload.count,
+                gemini=gemini,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/exercises/next")
 def api_exercises_next(
     stage: str = Query(default="A1.1"),
     mode: str = Query(default="practice"),
     types: str | None = Query(default=None),
     source: str | None = Query(default=None),
+    vocab_ids: str | None = Query(default=None),
 ) -> dict[str, Any]:
     type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
+    parsed_vocab_ids = (
+        [v.strip() for v in vocab_ids.split(",") if v.strip()][:30] if vocab_ids else None
+    )
     gemini = GeminiClient()
     with _open_db() as conn:
         return get_next_exercise(
-            conn, stage=stage, mode=mode, types=type_list, gemini=gemini, source=source
+            conn,
+            stage=stage,
+            mode=mode,
+            types=type_list,
+            gemini=gemini,
+            source=source,
+            vocab_ids=parsed_vocab_ids,
         )
 
 

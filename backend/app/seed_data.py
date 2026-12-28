@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.vocab_expansion_seed import EXPANDED_VOCAB_ITEMS
+
 STAGES: list[dict] = [
     {
         "code": "A1.1",
@@ -1668,6 +1670,8 @@ VOCAB_ITEMS: list[dict] = [
         "example_vi": "Tính bền vững ngày càng có trọng lượng trong kinh tế.",
     },
 ]
+
+VOCAB_ITEMS.extend(EXPANDED_VOCAB_ITEMS)
 
 # 3 variants per concept x 32 concepts = 96 static exercise templates
 EXERCISE_TEMPLATES: list[dict] = [

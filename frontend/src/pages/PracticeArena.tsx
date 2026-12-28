@@ -44,6 +44,9 @@ interface PracticeArenaProps {
   onStageChange: (stage: string) => void;
   practiceSource?: PracticeSource;
   onPracticeSourceChange?: (src: PracticeSource) => void;
+  focusVocabIds?: string[];
+  onClearFocusVocab?: () => void;
+  onBackToLearn?: () => void;
   onExerciseCompleted?: (correct: boolean) => void;
   onOpenHub?: () => void;
 }
@@ -75,6 +78,9 @@ export function PracticeArena({
   onStageChange,
   practiceSource,
   onPracticeSourceChange,
+  focusVocabIds,
+  onClearFocusVocab,
+  onBackToLearn,
   onExerciseCompleted,
   onOpenHub,
 }: PracticeArenaProps) {
@@ -101,6 +107,9 @@ export function PracticeArena({
   const [sessionCorrect, setSessionCorrect] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const hasFocusVocab = Boolean(focusVocabIds && focusVocabIds.length > 0);
+  const focusVocabKey = hasFocusVocab ? focusVocabIds!.join(",") : "";
+
   const loadNext = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -110,19 +119,27 @@ export function PracticeArena({
     setShowRule(false);
     try {
       const types = selectedType === "all" ? undefined : [selectedType];
-      const next = await getNextExercise(
-        activeStage,
-        "practice",
-        types,
-        effectiveSource,
-      );
+      const next = focusVocabKey
+        ? await getNextExercise(
+            activeStage,
+            "practice",
+            types,
+            effectiveSource,
+            focusVocabKey.split(","),
+          )
+        : await getNextExercise(
+            activeStage,
+            "practice",
+            types,
+            effectiveSource,
+          );
       setExercise(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load exercise.");
     } finally {
       setLoading(false);
     }
-  }, [activeStage, selectedType, effectiveSource]);
+  }, [activeStage, selectedType, effectiveSource, focusVocabKey]);
 
   useEffect(() => {
     void loadNext();
@@ -306,6 +323,43 @@ export function PracticeArena({
           Session: {sessionCorrect}/{sessionCount} correct
         </p>
       </div>
+
+      {hasFocusVocab && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-l-2 px-4 py-3"
+          role="region"
+          aria-label="Focused vocabulary session"
+          style={{
+            backgroundColor: "var(--surface-subtle)",
+            borderLeftColor: "var(--accent)",
+          }}
+        >
+          <p className="text-type-sm m-0 font-medium tabular-nums">
+            Practicing your {focusVocabIds!.length} learned{" "}
+            {focusVocabIds!.length === 1 ? "word" : "words"}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {onBackToLearn && (
+              <button
+                type="button"
+                className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                onClick={onBackToLearn}
+              >
+                <span>Next word batch</span>
+              </button>
+            )}
+            {onClearFocusVocab && (
+              <button
+                type="button"
+                className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                onClick={onClearFocusVocab}
+              >
+                <span>Practice all stage words</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {error && (
         <p

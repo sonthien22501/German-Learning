@@ -39,6 +39,7 @@ import type {
   TextbooksSummaryResponse,
   ThemeMode,
   TickerItem,
+  VocabExpandResponse,
   WordLookupResponse,
 } from "../types";
 
@@ -150,6 +151,7 @@ export function getNextExercise(
   mode = "practice",
   types?: ExerciseType[],
   source?: PracticeSource,
+  vocabIds?: string[],
 ): Promise<ExerciseResponse> {
   const params = new URLSearchParams({ stage, mode });
   if (types && types.length > 0) {
@@ -158,7 +160,26 @@ export function getNextExercise(
   if (source === "youtube") {
     params.set("source", "youtube");
   }
+  if (vocabIds && vocabIds.length > 0) {
+    params.set("vocab_ids", vocabIds.join(","));
+  }
   return requestJson<ExerciseResponse>(`/exercises/next?${params.toString()}`);
+}
+
+export function expandStageVocab(payload: {
+  stage_code: string;
+  topic?: string;
+  count?: number;
+}): Promise<VocabExpandResponse> {
+  return requestJson<VocabExpandResponse>("/vocab/expand", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      stage_code: payload.stage_code,
+      topic: payload.topic ?? "Everyday life",
+      count: payload.count ?? 15,
+    }),
+  });
 }
 
 export function getImmersionDigest(

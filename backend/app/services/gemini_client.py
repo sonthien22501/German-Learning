@@ -351,6 +351,93 @@ class GeminiClient:
         except Exception:
             return None
 
+    def generate_vocab_pack(
+        self,
+        stage_code: str,
+        topic: str,
+        count: int,
+        excluded_lemmas: list[str],
+    ) -> list[dict[str, str]] | None:
+        if not self.is_enabled():
+            return None
+
+        clamped_count = max(1, min(20, int(count)))
+        clean_topic = (topic or "Everyday life").strip() or "Everyday life"
+        excluded_block = ", ".join(excluded_lemmas[:60]) if excluded_lemmas else "(none)"
+        prompt = (
+            f"Generate {clamped_count} fresh, high-frequency German vocabulary words for CEFR stage {stage_code} "
+            f"on the topic '{clean_topic}' for an English/Vietnamese learner. "
+            "Mix useful everyday nouns (with accurate der/die/das article and plural), verbs, adjectives, and adverbs. "
+            f"Do NOT include any of these already-known lemmas: {excluded_block}.\n"
+            "Return strict JSON only (no markdown) with exact schema: "
+            '{"words": [{"lemma": "...", "article": "der|die|das|", "plural": "...", '
+            '"pos": "noun|verb|adjective|adverb", "en": "...", "vi": "...", '
+            '"example_de": "...", "example_en": "...", "example_vi": "..."}]}. '
+            "For non-nouns set article to empty string '' and plural to ''."
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
+        }
+        valid_pos = {"noun", "verb", "adjective", "adverb"}
+        try:
+            resp = httpx.post(
+                self._endpoint(),
+                params={"key": self._api_key},
+                json=payload,
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = self._extract_json_object(text)
+            if not parsed or not isinstance(parsed.get("words"), list):
+                return None
+
+            out: list[dict[str, str]] = []
+            for entry in parsed["words"]:
+                if not isinstance(entry, dict):
+                    continue
+                lemma = str(entry.get("lemma") or "").strip()
+                en = str(entry.get("en") or "").strip()
+                vi = str(entry.get("vi") or "").strip()
+                if not lemma or not en or not vi:
+                    continue
+                raw_article = str(entry.get("article") or "").strip().lower()
+                if raw_article not in ("der", "die", "das", ""):
+                    continue
+                raw_pos = (
+                    str(entry.get("pos") or ("noun" if raw_article else "verb")).strip().lower()
+                )
+                pos = raw_pos if raw_pos in valid_pos else ("noun" if raw_article else "verb")
+                article = (
+                    raw_article if pos == "noun" and raw_article in ("der", "die", "das") else ""
+                )
+                if pos == "noun" and not article:
+                    continue
+                plural = str(entry.get("plural") or "").strip() if pos == "noun" else ""
+                example_de = str(entry.get("example_de") or "").strip() or (
+                    f"{article} {lemma}." if article else lemma
+                )
+                example_en = str(entry.get("example_en") or "").strip() or en
+                example_vi = str(entry.get("example_vi") or "").strip() or vi
+                out.append(
+                    {
+                        "lemma": lemma,
+                        "article": article,
+                        "plural": plural,
+                        "pos": pos,
+                        "en": en,
+                        "vi": vi,
+                        "example_de": example_de,
+                        "example_en": example_en,
+                        "example_vi": example_vi,
+                    }
+                )
+            return out or None
+        except Exception:
+            return None
+
     def transcribe_audio(self, audio_bytes: bytes, mime_type: str = "audio/webm") -> str | None:
         if not self.is_enabled() or not audio_bytes:
             return None

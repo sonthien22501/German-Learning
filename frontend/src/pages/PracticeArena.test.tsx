@@ -352,4 +352,40 @@ describe("PracticeArena and SpeakingLab", () => {
     fireEvent.change(focusSelect, { target: { value: "youtube" } });
     expect(onPracticeSourceChange).toHaveBeenCalledWith("youtube");
   });
+
+  it("passes focusVocabIds to getNextExercise and renders focus banner with actions", async () => {
+    vi.mocked(client.getNextExercise).mockResolvedValue(FIRST_EXERCISE);
+    const onClearFocusVocab = vi.fn();
+    const onBackToLearn = vi.fn();
+
+    render(
+      <PracticeArena
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        focusVocabIds={["v_1", "v_2"]}
+        onClearFocusVocab={onClearFocusVocab}
+        onBackToLearn={onBackToLearn}
+      />,
+    );
+
+    await screen.findByLabelText("blank");
+    expect(client.getNextExercise).toHaveBeenCalledWith(
+      "A1.1",
+      "practice",
+      undefined,
+      "stage",
+      ["v_1", "v_2"],
+    );
+    expect(
+      screen.getByText(/Practicing your 2 learned words/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next word batch" }));
+    expect(onBackToLearn).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Practice all stage words" }),
+    );
+    expect(onClearFocusVocab).toHaveBeenCalledTimes(1);
+  });
 });

@@ -126,6 +126,16 @@ export interface SaveVocabResponse {
   example_vi: string;
 }
 
+export interface VocabExpandResponse {
+  stage_code: string;
+  topic: string;
+  gemini_enabled: boolean;
+  added_count: number;
+  skipped_duplicates: number;
+  total_stage_vocab: number;
+  items: VocabItem[];
+}
+
 export interface GrammarRule {
   title_de: string;
   title_en: string;

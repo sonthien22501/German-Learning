@@ -183,18 +183,22 @@ def _build_dynamic_variant(
 
     for vocab in pool:
         lemma = vocab["lemma"]
-        article = vocab["article"] or "der"
+        raw_article = (vocab.get("article") or "").strip().lower()
+        has_article = raw_article in ("der", "die", "das")
+        article = raw_article if has_article else ""
         akk_art = akk_map.get(article, article)
         en = vocab["en"]
         vi = vocab["vi"]
         example_de = vocab["example_de"]
         example_en = vocab["example_en"]
         example_vi = vocab["example_vi"]
+        display_head = f"{article} {lemma}" if has_article else lemma
+        plural_hint = vocab["plural"] or lemma
 
         for ex_type in type_candidates:
             candidates: list[dict[str, Any]] = []
             if ex_type == "article_gender":
-                if vocab.get("article") not in ("der", "die", "das"):
+                if not has_article:
                     continue
                 for p_de, p_en, p_vi in _ARTICLE_FRAME_TEMPLATES:
                     candidates.append(
@@ -204,12 +208,12 @@ def _build_dynamic_variant(
                             "prompt_en": p_en.format(lemma=lemma, en=en),
                             "prompt_vi": p_vi.format(lemma=lemma, vi=vi),
                             "expected_answer": article,
-                            "expected_hint": f"der / die / das ({vocab['plural'] or lemma})",
+                            "expected_hint": f"der / die / das ({plural_hint})",
                             "options": ["der", "die", "das"],
                         }
                     )
             elif ex_type == "grammar_cloze":
-                if vocab.get("article") not in ("der", "die", "das"):
+                if not has_article:
                     continue
                 for p_de, p_en, p_vi, exp, opts in _CLOZE_CONTEXTS:
                     candidates.append(
@@ -219,7 +223,7 @@ def _build_dynamic_variant(
                             "prompt_en": p_en.format(lemma=lemma, en=en),
                             "prompt_vi": p_vi.format(lemma=lemma, vi=vi),
                             "expected_answer": exp.format(article=article, akk_article=akk_art),
-                            "expected_hint": f"Base: {article} {lemma}",
+                            "expected_hint": f"Base: {display_head}",
                             "options": opts,
                         }
                     )
@@ -243,11 +247,11 @@ def _build_dynamic_variant(
                 candidates.append(
                     {
                         "exercise_type": "trilingual_translate",
-                        "prompt_de": f"{article} {lemma} — ({en})",
+                        "prompt_de": f"{display_head} — ({en})",
                         "prompt_en": f"Translate into German: '{example_en}'",
                         "prompt_vi": f"Dịch sang tiếng Đức: '{example_vi}'",
                         "expected_answer": example_de.rstrip(".!?"),
-                        "expected_hint": f"Uses {article} {lemma}",
+                        "expected_hint": f"Uses {display_head}",
                         "options": [],
                     }
                 )
@@ -259,7 +263,11 @@ def _build_dynamic_variant(
                         "prompt_en": f"Say aloud: '{example_en}'",
                         "prompt_vi": f"Đọc to: '{example_vi}'",
                         "expected_answer": example_de,
-                        "expected_hint": f"Clear article: {article} {lemma}",
+                        "expected_hint": (
+                            f"Clear article: {display_head}"
+                            if has_article
+                            else f"Key word: {lemma} ({en})"
+                        ),
                         "options": [],
                     }
                 )
@@ -280,24 +288,104 @@ def _build_dynamic_variant(
                         **cand,
                     }
 
+    # If caller restricted to non-noun vocab and requested article/cloze, fall back cleanly
+    # to translate/speaking/sentence_order on those exact words rather than crashing or leaking nouns.
+    non_noun_fallback_types = ["trilingual_translate", "speaking_repeat", "sentence_order"]
+    if any(t in ("article_gender", "grammar_cloze") for t in type_candidates):
+        for vocab in pool:
+            lemma = vocab["lemma"]
+            raw_article = (vocab.get("article") or "").strip().lower()
+            has_article = raw_article in ("der", "die", "das")
+            display_head = f"{raw_article} {lemma}" if has_article else lemma
+            example_de = vocab["example_de"]
+            example_en = vocab["example_en"]
+            example_vi = vocab["example_vi"]
+            for ex_type in non_noun_fallback_types:
+                if ex_type == "trilingual_translate":
+                    cand = {
+                        "exercise_type": "trilingual_translate",
+                        "prompt_de": f"{display_head} — ({vocab['en']})",
+                        "prompt_en": f"Translate into German: '{example_en}'",
+                        "prompt_vi": f"Dịch sang tiếng Đức: '{example_vi}'",
+                        "expected_answer": example_de.rstrip(".!?"),
+                        "expected_hint": f"Uses {display_head}",
+                        "options": [],
+                    }
+                elif ex_type == "speaking_repeat":
+                    cand = {
+                        "exercise_type": "speaking_repeat",
+                        "prompt_de": example_de,
+                        "prompt_en": f"Say aloud: '{example_en}'",
+                        "prompt_vi": f"Đọc to: '{example_vi}'",
+                        "expected_answer": example_de,
+                        "expected_hint": f"Key word: {display_head}",
+                        "options": [],
+                    }
+                else:
+                    words = [w.strip(".,!?;:") for w in example_de.split() if w.strip(".,!?;:")]
+                    if len(words) < 3:
+                        continue
+                    shuffled = list(words)
+                    rng.shuffle(shuffled)
+                    cand = {
+                        "exercise_type": "sentence_order",
+                        "prompt_de": f"Ordnen Sie: [{' / '.join(shuffled)}]",
+                        "prompt_en": f"Arrange the words to say: '{example_en}'",
+                        "prompt_vi": f"Sắp xếp các từ để diễn đạt: '{example_vi}'",
+                        "expected_answer": " ".join(words),
+                        "expected_hint": f"Starts with '{words[0]}'",
+                        "options": shuffled,
+                    }
+                q_hash = compute_question_hash(
+                    concept["id"],
+                    cand["exercise_type"],
+                    cand["prompt_de"],
+                    cand["expected_answer"],
+                )
+                if q_hash not in excluded_hashes and hash_counts.get(q_hash, 0) < 2:
+                    return {
+                        "question_hash": q_hash,
+                        "concept_id": concept["id"],
+                        "vocab_id": vocab["id"],
+                        **cand,
+                    }
+
     # Absolute last-resort unique synthesis (never repeats 3x)
     fallback_vocab = pool[0]
-    ex_type = type_candidates[0]
+    fallback_article = (fallback_vocab.get("article") or "").strip().lower()
+    if fallback_article in ("der", "die", "das"):
+        ex_type = type_candidates[0]
+        nonce = uuid.uuid4().hex[:4]
+        prompt_de = f"___ {fallback_vocab['lemma']} [{nonce}]"
+        q_hash = compute_question_hash(concept["id"], ex_type, prompt_de, fallback_article)
+        return {
+            "question_hash": q_hash,
+            "concept_id": concept["id"],
+            "vocab_id": fallback_vocab["id"],
+            "exercise_type": ex_type,
+            "prompt_de": prompt_de,
+            "prompt_en": f"Choose the article for '{fallback_vocab['lemma']}' ({fallback_vocab['en']}).",
+            "prompt_vi": f"Chọn mạo từ cho '{fallback_vocab['lemma']}' ({fallback_vocab['vi']}).",
+            "expected_answer": fallback_article,
+            "expected_hint": "der / die / das",
+            "options": ["der", "die", "das"],
+        }
+
     nonce = uuid.uuid4().hex[:4]
-    prompt_de = f"___ {fallback_vocab['lemma']} [{nonce}]"
-    expected = fallback_vocab["article"] or "der"
-    q_hash = compute_question_hash(concept["id"], ex_type, prompt_de, expected)
+    expected_de = fallback_vocab["example_de"].rstrip(".!?")
+    prompt_de = f"{fallback_vocab['lemma']} ({fallback_vocab['en']}) [{nonce}]"
+    q_hash = compute_question_hash(concept["id"], "trilingual_translate", prompt_de, expected_de)
     return {
         "question_hash": q_hash,
         "concept_id": concept["id"],
         "vocab_id": fallback_vocab["id"],
-        "exercise_type": ex_type,
+        "exercise_type": "trilingual_translate",
         "prompt_de": prompt_de,
-        "prompt_en": f"Choose the article for '{fallback_vocab['lemma']}' ({fallback_vocab['en']}).",
-        "prompt_vi": f"Chọn mạo từ cho '{fallback_vocab['lemma']}' ({fallback_vocab['vi']}).",
-        "expected_answer": expected,
-        "expected_hint": "der / die / das",
-        "options": ["der", "die", "das"],
+        "prompt_en": f"Translate into German: '{fallback_vocab['example_en']}'",
+        "prompt_vi": f"Dịch sang tiếng Đức: '{fallback_vocab['example_vi']}'",
+        "expected_answer": expected_de,
+        "expected_hint": f"Uses {fallback_vocab['lemma']}",
+        "options": [],
     }
 
 
@@ -394,10 +482,41 @@ def get_next_exercise(
     types: list[str] | None = None,
     gemini: GeminiClient | None = None,
     source: str | None = None,
+    vocab_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     allowed_types = {t for t in types if t in VALID_EXERCISE_TYPES} if types else None
     hash_counts = _get_hash_counts(conn)
     rng = random.Random()
+
+    clean_vocab_ids = [v.strip() for v in (vocab_ids or []) if v and v.strip()][:30]
+    if clean_vocab_ids:
+        placeholders = ",".join("?" for _ in clean_vocab_ids)
+        scoped_rows = conn.execute(
+            f"SELECT * FROM vocab_items WHERE id IN ({placeholders})",
+            tuple(clean_vocab_ids),
+        ).fetchall()
+        scoped_vocab = [dict(r) for r in scoped_rows]
+        if scoped_vocab:
+            concept_rows = conn.execute(
+                "SELECT * FROM grammar_concepts WHERE stage_code = ? ORDER BY order_index",
+                (stage,),
+            ).fetchall()
+            concept = (
+                dict(rng.choice(concept_rows))
+                if concept_rows
+                else _fetch_concept(conn, "a11_articles")
+            )
+            spec = _build_dynamic_variant(
+                conn,
+                stage,
+                concept,
+                allowed_types,
+                hash_counts,
+                set(),
+                rng,
+                priority_vocab=scoped_vocab,
+            )
+            return _record_and_format_exercise(conn, stage, concept, spec)
 
     if source == "youtube":
         yt_rows = conn.execute(

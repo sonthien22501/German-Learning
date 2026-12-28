@@ -62,6 +62,7 @@ export function App() {
   const [tab, setTab] = useState<ActiveTab>("learn");
   const [activeStage, setActiveStage] = useState("A1.1");
   const [practiceSource, setPracticeSource] = useState<PracticeSource>("stage");
+  const [focusVocabIds, setFocusVocabIds] = useState<string[]>([]);
   const [examInitialMode, setExamInitialMode] =
     useState<ExamMode>("limit_test");
   const [stats, setStats] = useState<StatsResponse | null>(null);
@@ -215,10 +216,14 @@ export function App() {
         {tab === "learn" && (
           <LearnStudio
             activeStage={activeStage}
-            onStageChange={setActiveStage}
-            onStartPractice={(stage, source) => {
+            onStageChange={(stage) => {
+              setActiveStage(stage);
+              setFocusVocabIds([]);
+            }}
+            onStartPractice={(stage, source, vocabIds) => {
               setActiveStage(stage);
               setPracticeSource(source ?? "stage");
+              setFocusVocabIds(vocabIds ?? []);
               setTab("practice");
             }}
           />
@@ -227,9 +232,18 @@ export function App() {
         {tab === "practice" && (
           <PracticeArena
             activeStage={activeStage}
-            onStageChange={setActiveStage}
+            onStageChange={(stage) => {
+              setActiveStage(stage);
+              setFocusVocabIds([]);
+            }}
             practiceSource={practiceSource}
-            onPracticeSourceChange={setPracticeSource}
+            onPracticeSourceChange={(src) => {
+              setPracticeSource(src);
+              if (src === "youtube") setFocusVocabIds([]);
+            }}
+            focusVocabIds={focusVocabIds}
+            onClearFocusVocab={() => setFocusVocabIds([])}
+            onBackToLearn={() => setTab("learn")}
             onExerciseCompleted={() => refreshStats()}
             onOpenHub={() => setTab("hub")}
           />
@@ -246,6 +260,7 @@ export function App() {
             onPracticeStage={(stage) => {
               setActiveStage(stage);
               setPracticeSource("stage");
+              setFocusVocabIds([]);
               setTab("practice");
             }}
             onLimitTestStage={(stage) => {
@@ -313,6 +328,7 @@ export function App() {
             onPracticeStage={(stage) => {
               setActiveStage(stage);
               setPracticeSource("stage");
+              setFocusVocabIds([]);
               setTab("practice");
             }}
             onCurriculumUpdated={() => {

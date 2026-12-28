@@ -12,6 +12,7 @@ vi.mock("../api/client", async () => {
     getStages: vi.fn(),
     getImmersionDigest: vi.fn(),
     promoteImmersionWords: vi.fn(),
+    expandStageVocab: vi.fn(),
   };
 });
 
@@ -92,6 +93,19 @@ const MOCK_CURRICULUM: CurriculumResponse = {
       example_en: "I drink a coffee.",
       example_vi: "Tôi uống một ly cà phê.",
     },
+    {
+      id: "v_2",
+      stage_code: "A1.1",
+      lemma: "essen",
+      article: null,
+      plural: "",
+      pos: "verb",
+      en: "to eat",
+      vi: "ăn",
+      example_de: "Wir essen zusammen.",
+      example_en: "We eat together.",
+      example_vi: "Chúng tôi ăn cùng nhau.",
+    },
   ],
 };
 
@@ -102,7 +116,116 @@ describe("LearnStudio", () => {
     vi.mocked(client.getCurriculum).mockResolvedValue(MOCK_CURRICULUM);
   });
 
-  it("renders grammar lessons by default with formula, EN/VI explanations, step navigation, and Practice CTA", async () => {
+  it("opens on Guided session (Teach -> Remember -> Exercise) with no spoilers and re-queueing", async () => {
+    const onStartPractice = vi.fn();
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={onStartPractice}
+      />,
+    );
+
+    // Step 1: Teach — shows first word with Listen & Slow TTS buttons
+    expect(await screen.findByText("Kaffee")).toBeInTheDocument();
+    expect(screen.getByText(/Word 1 of 2/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Listen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Slow" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next word" }));
+    expect(screen.getByText("essen")).toBeInTheDocument();
+    expect(screen.getByText(/Word 2 of 2/i)).toBeInTheDocument();
+
+    // Transition to Step 2: Remember
+    fireEvent.click(screen.getByRole("button", { name: "Start memory check" }));
+    expect(screen.getByText("coffee")).toBeInTheDocument();
+    expect(screen.getByText("cà phê")).toBeInTheDocument();
+    // Spoiler check: German lemma, article, example NOT rendered before reveal
+    expect(screen.queryByText("Kaffee")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Ich trinke einen Kaffee."),
+    ).not.toBeInTheDocument();
+
+    // Reveal answer and re-queue card via Still learning (ask again)
+    fireEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
+    expect(screen.getByText("Kaffee")).toBeInTheDocument();
+    expect(screen.getByText("Ich trinke einen Kaffee.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Still learning/i }));
+
+    // Next card is "essen" (hidden again)
+    expect(screen.getByText("to eat")).toBeInTheDocument();
+    expect(screen.queryByText("essen")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
+    expect(screen.getByText("essen")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "I remember it" }));
+
+    // Re-queued "Kaffee" comes back with answer hidden
+    expect(screen.getByText("coffee")).toBeInTheDocument();
+    expect(screen.queryByText("Kaffee")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "I remember it" }));
+
+    // Recall complete -> Exercise these 2 words
+    const exerciseBtn = await screen.findByRole("button", {
+      name: /Exercise these 2 words/i,
+    });
+    fireEvent.click(exerciseBtn);
+    expect(onStartPractice).toHaveBeenCalledWith("A1.1", "stage", [
+      "v_1",
+      "v_2",
+    ]);
+  });
+
+  it("calls expandStageVocab when clicking Load +15 new words and refreshes curriculum", async () => {
+    vi.mocked(client.expandStageVocab).mockResolvedValue({
+      stage_code: "A1.1",
+      topic: "Everyday life",
+      gemini_enabled: true,
+      added_count: 15,
+      skipped_duplicates: 0,
+      total_stage_vocab: 17,
+      items: [
+        {
+          id: "gen_new1",
+          stage_code: "A1.1",
+          lemma: "Brot",
+          article: "das",
+          plural: "die Brote",
+          pos: "noun",
+          en: "bread",
+          vi: "bánh mì",
+          example_de: "Das Brot ist frisch.",
+          example_en: "The bread is fresh.",
+          example_vi: "Bánh mì tươi.",
+        },
+      ],
+    });
+
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("Kaffee");
+    fireEvent.click(
+      screen.getByRole("button", { name: /Load \+15 new words/i }),
+    );
+
+    await waitFor(() => {
+      expect(client.expandStageVocab).toHaveBeenCalledWith({
+        stage_code: "A1.1",
+        topic: "Everyday life",
+        count: 15,
+      });
+    });
+    expect(await screen.findByText(/Added 15 new words/i)).toBeInTheDocument();
+    expect(client.getCurriculum).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders grammar lessons with formula, EN/VI explanations, step navigation, and Practice CTA", async () => {
     const onStartPractice = vi.fn();
     const onStageChange = vi.fn();
 
@@ -113,6 +236,9 @@ describe("LearnStudio", () => {
         onStartPractice={onStartPractice}
       />,
     );
+
+    await screen.findByText("Kaffee");
+    fireEvent.click(screen.getByRole("button", { name: "Grammar lessons" }));
 
     expect(
       await screen.findByRole("heading", {
@@ -168,9 +294,7 @@ describe("LearnStudio", () => {
       />,
     );
 
-    await screen.findByRole("heading", {
-      name: "Bestimmter Artikel: der / die / das",
-    });
+    await screen.findByText("Kaffee");
     fireEvent.click(screen.getByRole("button", { name: "Vocabulary" }));
 
     expect(screen.getByText("Kaffee")).toBeInTheDocument();
@@ -236,9 +360,7 @@ describe("LearnStudio", () => {
       />,
     );
 
-    await screen.findByRole("heading", {
-      name: "Bestimmter Artikel: der / die / das",
-    });
+    await screen.findByText("Kaffee");
 
     fireEvent.click(screen.getByRole("button", { name: "From your videos" }));
 
