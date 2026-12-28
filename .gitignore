@@ -1,0 +1,28 @@
+# Python
+backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+.vite/
+
+# Swift / macOS
+macos-daemon/.build/
+macos-daemon/.swiftpm/
+*.DS_Store
+
+# Env / Secrets / Logs
+.env
+.env.local
+*.log
+tmp/
