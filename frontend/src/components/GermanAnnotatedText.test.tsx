@@ -1,0 +1,153 @@
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { GermanAnnotatedText } from "./GermanAnnotatedText";
+import { UmlautBar } from "./UmlautBar";
+import type { AnnotatedToken } from "../types";
+
+describe("GermanAnnotatedText", () => {
+  it("renders [die] prefix badge for omitted_article noun and reveals plural, EN, and VI on click", () => {
+    const tokens: AnnotatedToken[] = [
+      {
+        text: "Tür",
+        is_noun: true,
+        lemma: "Tür",
+        article: "die",
+        plural: "die Türen",
+        omitted_article: true,
+        grammar_role: "noun",
+        en: "door",
+        vi: "cửa",
+      },
+      {
+        text: "offen",
+        is_noun: false,
+        lemma: "offen",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+    ];
+
+    render(<GermanAnnotatedText tokens={tokens} showAllArticles={false} />);
+
+    const badge = screen.getByText("[die]");
+    expect(badge).toBeInTheDocument();
+    expect(badge.closest("button")).toHaveClass("gender-die");
+    expect(screen.getByText("Tür")).toBeInTheDocument();
+
+    fireEvent.click(badge.closest("button")!);
+
+    expect(screen.getByText("die Türen")).toBeInTheDocument();
+    expect(screen.getByText("door")).toBeInTheDocument();
+    expect(screen.getByText("cửa")).toBeInTheDocument();
+  });
+
+  it("applies grammar highlight classes for case_article, connector, and separable_prefix", () => {
+    const tokens: AnnotatedToken[] = [
+      {
+        text: "weil",
+        is_noun: false,
+        lemma: "weil",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: "connector",
+        en: "",
+        vi: "",
+      },
+      {
+        text: "der",
+        is_noun: false,
+        lemma: "der",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: "case_article",
+        en: "",
+        vi: "",
+      },
+      {
+        text: "Zug",
+        is_noun: true,
+        lemma: "Zug",
+        article: "der",
+        plural: "die Züge",
+        omitted_article: false,
+        grammar_role: "noun",
+        en: "train",
+        vi: "tàu hỏa",
+      },
+      {
+        text: "an",
+        is_noun: false,
+        lemma: "an",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: "separable_prefix",
+        en: "",
+        vi: "",
+      },
+    ];
+
+    render(<GermanAnnotatedText tokens={tokens} showAllArticles={true} />);
+
+    expect(screen.getByText("weil")).toHaveClass("role-connector");
+    expect(screen.getByText("der")).toHaveClass("gender-der");
+    expect(screen.getByText("an")).toHaveClass("role-separable-prefix");
+    expect(screen.getByText("[der]")).toBeInTheDocument();
+  });
+
+  it("hides explicit [article] prefix for non-omitted nouns when showAllArticles is false", () => {
+    const tokens: AnnotatedToken[] = [
+      {
+        text: "Das",
+        is_noun: false,
+        lemma: "das",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: "case_article",
+        en: "",
+        vi: "",
+      },
+      {
+        text: "Buch",
+        is_noun: true,
+        lemma: "Buch",
+        article: "das",
+        plural: "die Bücher",
+        omitted_article: false,
+        grammar_role: "noun",
+        en: "book",
+        vi: "quyển sách",
+      },
+    ];
+
+    render(<GermanAnnotatedText tokens={tokens} showAllArticles={false} />);
+    expect(screen.queryByText("[das]")).not.toBeInTheDocument();
+    expect(screen.getByText("Buch").closest("button")).toHaveClass(
+      "gender-das",
+    );
+  });
+
+  it("triggers onInsert for German umlauts and sharp s while preserving input focus", () => {
+    const onInsert = vi.fn();
+    render(<UmlautBar onInsert={onInsert} />);
+
+    for (const ch of ["ä", "ö", "ü", "Ä", "Ö", "Ü", "ß"]) {
+      const btn = screen.getByRole("button", { name: ch });
+      const mouseDownEvent = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+      });
+      btn.dispatchEvent(mouseDownEvent);
+      expect(mouseDownEvent.defaultPrevented).toBe(true);
+      fireEvent.click(btn);
+      expect(onInsert).toHaveBeenCalledWith(ch);
+    }
+  });
+});

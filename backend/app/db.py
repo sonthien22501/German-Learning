@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from app.seed_data import EXERCISE_TEMPLATES, GRAMMAR_CONCEPTS, STAGES, VOCAB_ITEMS
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS stages (
+    code TEXT PRIMARY KEY,
+    title_de TEXT NOT NULL,
+    title_en TEXT NOT NULL,
+    title_vi TEXT NOT NULL,
+    order_index INTEGER NOT NULL UNIQUE,
+    unlocked INTEGER NOT NULL DEFAULT 0,
+    mastered INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS grammar_concepts (
+    id TEXT PRIMARY KEY,
+    stage_code TEXT NOT NULL REFERENCES stages(code) ON DELETE CASCADE,
+    title_de TEXT NOT NULL,
+    title_en TEXT NOT NULL,
+    title_vi TEXT NOT NULL,
+    explanation_en TEXT NOT NULL,
+    explanation_vi TEXT NOT NULL,
+    formula TEXT NOT NULL DEFAULT '',
+    examples_json TEXT NOT NULL DEFAULT '[]',
+    order_index INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS vocab_items (
+    id TEXT PRIMARY KEY,
+    stage_code TEXT NOT NULL REFERENCES stages(code) ON DELETE CASCADE,
+    lemma TEXT NOT NULL,
+    article TEXT,
+    plural TEXT NOT NULL DEFAULT '',
+    pos TEXT NOT NULL DEFAULT 'noun',
+    en TEXT NOT NULL,
+    vi TEXT NOT NULL,
+    example_de TEXT NOT NULL,
+    example_en TEXT NOT NULL,
+    example_vi TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exercise_templates (
+    id TEXT PRIMARY KEY,
+    stage_code TEXT NOT NULL REFERENCES stages(code) ON DELETE CASCADE,
+    concept_id TEXT NOT NULL REFERENCES grammar_concepts(id) ON DELETE CASCADE,
+    vocab_id TEXT REFERENCES vocab_items(id) ON DELETE SET NULL,
+    exercise_type TEXT NOT NULL,
+    prompt_de TEXT NOT NULL,
+    prompt_en TEXT NOT NULL,
+    prompt_vi TEXT NOT NULL,
+    expected_answer TEXT NOT NULL,
+    expected_hint TEXT NOT NULL DEFAULT '',
+    options_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS user_concept_mastery (
+    concept_id TEXT PRIMARY KEY REFERENCES grammar_concepts(id) ON DELETE CASCADE,
+    repetitions INTEGER NOT NULL DEFAULT 0,
+    interval_days REAL NOT NULL DEFAULT 1.0,
+    ease_factor REAL NOT NULL DEFAULT 2.5,
+    mastery_score REAL NOT NULL DEFAULT 0.0,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    correct_count INTEGER NOT NULL DEFAULT 0,
+    last_reviewed_at TEXT,
+    next_review_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS user_vocab_mastery (
+    vocab_id TEXT PRIMARY KEY REFERENCES vocab_items(id) ON DELETE CASCADE,
+    repetitions INTEGER NOT NULL DEFAULT 0,
+    interval_days REAL NOT NULL DEFAULT 1.0,
+    ease_factor REAL NOT NULL DEFAULT 2.5,
+    mastery_score REAL NOT NULL DEFAULT 0.0,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    correct_count INTEGER NOT NULL DEFAULT 0,
+    last_reviewed_at TEXT,
+    next_review_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS exercise_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    exercise_id TEXT NOT NULL,
+    question_hash TEXT NOT NULL,
+    stage_code TEXT NOT NULL,
+    concept_id TEXT,
+    vocab_id TEXT,
+    exercise_type TEXT NOT NULL,
+    prompt_de TEXT NOT NULL,
+    expected_answer TEXT NOT NULL,
+    user_answer TEXT,
+    correct INTEGER,
+    shown_at TEXT NOT NULL,
+    answered_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_history_hash ON exercise_history(question_hash);
+CREATE INDEX IF NOT EXISTS idx_history_concept ON exercise_history(concept_id);
+CREATE INDEX IF NOT EXISTS idx_history_stage ON exercise_history(stage_code);
+
+CREATE TABLE IF NOT EXISTS pending_remediation (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    concept_id TEXT NOT NULL REFERENCES grammar_concepts(id) ON DELETE CASCADE,
+    stage_code TEXT NOT NULL,
+    failed_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    resolved INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_remediation_open ON pending_remediation(resolved, stage_code);
+
+CREATE TABLE IF NOT EXISTS exam_attempts (
+    exam_id TEXT PRIMARY KEY,
+    stage_code TEXT NOT NULL REFERENCES stages(code) ON DELETE CASCADE,
+    mode TEXT NOT NULL,
+    pass_threshold REAL NOT NULL,
+    questions_json TEXT NOT NULL,
+    answers_json TEXT,
+    results_json TEXT,
+    score_pct REAL,
+    passed INTEGER,
+    unlocked_next_stage TEXT,
+    created_at TEXT NOT NULL,
+    submitted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS daemon_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    ticker_index INTEGER NOT NULL DEFAULT 0,
+    snoozed_until TEXT,
+    words_completed_since_snooze INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def get_connection(db_path: str | Path) -> sqlite3.Connection:
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_db(db_path: str | Path) -> None:
+    conn = get_connection(db_path)
+    try:
+        conn.executescript(SCHEMA_SQL)
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO daemon_state (id, ticker_index, snoozed_until, words_completed_since_snooze, updated_at)
+            VALUES (1, 0, NULL, 0, datetime('now'))
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def seed_database(conn: sqlite3.Connection) -> None:
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO stages (code, title_de, title_en, title_vi, order_index, unlocked, mastered)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                s["code"],
+                s["title_de"],
+                s["title_en"],
+                s["title_vi"],
+                s["order_index"],
+                1 if s["order_index"] == 1 else 0,
+                0,
+            )
+            for s in STAGES
+        ],
+    )
+
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO grammar_concepts (
+            id, stage_code, title_de, title_en, title_vi,
+            explanation_en, explanation_vi, formula, examples_json, order_index
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                c["id"],
+                c["stage_code"],
+                c["title_de"],
+                c["title_en"],
+                c["title_vi"],
+                c["explanation_en"],
+                c["explanation_vi"],
+                c.get("formula", ""),
+                json.dumps(c.get("examples", []), ensure_ascii=False),
+                c.get("order_index", 0),
+            )
+            for c in GRAMMAR_CONCEPTS
+        ],
+    )
+
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO vocab_items (
+            id, stage_code, lemma, article, plural, pos,
+            en, vi, example_de, example_en, example_vi
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                v["id"],
+                v["stage_code"],
+                v["lemma"],
+                v.get("article"),
+                v.get("plural", ""),
+                v.get("pos", "noun"),
+                v["en"],
+                v["vi"],
+                v["example_de"],
+                v["example_en"],
+                v["example_vi"],
+            )
+            for v in VOCAB_ITEMS
+        ],
+    )
+
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO exercise_templates (
+            id, stage_code, concept_id, vocab_id, exercise_type,
+            prompt_de, prompt_en, prompt_vi, expected_answer, expected_hint, options_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                t["id"],
+                t["stage_code"],
+                t["concept_id"],
+                t.get("vocab_id"),
+                t["exercise_type"],
+                t["prompt_de"],
+                t["prompt_en"],
+                t["prompt_vi"],
+                t["expected_answer"],
+                t.get("expected_hint", ""),
+                json.dumps(t.get("options", []), ensure_ascii=False),
+            )
+            for t in EXERCISE_TEMPLATES
+        ],
+    )
+
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO daemon_state (id, ticker_index, snoozed_until, words_completed_since_snooze, updated_at)
+        VALUES (1, 0, NULL, 0, datetime('now'))
+        """
+    )
+    conn.commit()

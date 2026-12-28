@@ -1,0 +1,393 @@
+from __future__ import annotations
+
+import json
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.db import get_connection, init_db, seed_database
+from app.nlp.german_tagger import annotate_german_text
+from app.services.exam_service import start_exam, submit_exam
+from app.services.exercise_engine import get_next_exercise, submit_exercise
+from app.services.gemini_client import GeminiClient
+from app.services.pronunciation import (
+    evaluate_pronunciation,
+    synthesize_german_tts,
+    whisper_available,
+)
+
+DEFAULT_DB_PATH = Path.home() / ".local" / "share" / "deutsch-companion" / "deutsch_companion.db"
+REQUIRED_SNOOZE_WORDS = 3
+
+
+def _resolve_db_path() -> Path:
+    env_path = os.environ.get("DEUTSCH_DB_PATH", "").strip()
+    return Path(env_path) if env_path else DEFAULT_DB_PATH
+
+
+def _open_db():
+    db_path = _resolve_db_path()
+    if not db_path.exists():
+        init_db(db_path)
+        with get_connection(db_path) as init_conn:
+            seed_database(init_conn)
+    return get_connection(db_path)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    db_path = _resolve_db_path()
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        seed_database(conn)
+    yield
+
+
+app = FastAPI(
+    title="DeutschCompanion Local Brain",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|chrome-extension://.+)$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class AnnotateRequest(BaseModel):
+    text: str
+
+
+class ExerciseSubmitRequest(BaseModel):
+    exercise_id: str
+    question_hash: str = ""
+    concept_id: str | None = None
+    vocab_id: str | None = None
+    answer: str = ""
+
+
+class ExamStartRequest(BaseModel):
+    stage: str
+    mode: str
+
+
+class ExamAnswerItem(BaseModel):
+    question_id: str
+    answer: str = ""
+
+
+class ExamSubmitRequest(BaseModel):
+    answers: list[ExamAnswerItem]
+
+
+class SnoozeRequest(BaseModel):
+    minutes: int = Field(default=30, ge=1, le=240)
+    words_completed: int = Field(default=0, ge=0)
+
+
+@app.get("/api/health")
+def api_health() -> dict[str, Any]:
+    with _open_db() as conn:
+        stage_count = conn.execute("SELECT COUNT(*) FROM stages").fetchone()[0]
+    return {
+        "status": "ok",
+        "stages": int(stage_count),
+        "gemini_enabled": GeminiClient().is_enabled(),
+        "whisper_enabled": whisper_available(),
+    }
+
+
+@app.get("/api/stages")
+def api_stages() -> list[dict[str, Any]]:
+    with _open_db() as conn:
+        rows = conn.execute("SELECT * FROM stages ORDER BY order_index").fetchall()
+        out: list[dict[str, Any]] = []
+        for s in rows:
+            code = s["code"]
+            concept_count = conn.execute(
+                "SELECT COUNT(*) FROM grammar_concepts WHERE stage_code = ?", (code,)
+            ).fetchone()[0]
+            mastered_concepts = conn.execute(
+                """
+                SELECT COUNT(*) FROM grammar_concepts gc
+                JOIN user_concept_mastery ucm ON ucm.concept_id = gc.id
+                WHERE gc.stage_code = ? AND ucm.mastery_score >= 0.75
+                """,
+                (code,),
+            ).fetchone()[0]
+            vocab_count = conn.execute(
+                "SELECT COUNT(*) FROM vocab_items WHERE stage_code = ?", (code,)
+            ).fetchone()[0]
+            out.append(
+                {
+                    "code": code,
+                    "title_de": s["title_de"],
+                    "title_en": s["title_en"],
+                    "title_vi": s["title_vi"],
+                    "order_index": int(s["order_index"]),
+                    "unlocked": bool(s["unlocked"]),
+                    "mastered": bool(s["mastered"]),
+                    "concept_count": int(concept_count),
+                    "mastered_concepts": int(mastered_concepts),
+                    "vocab_count": int(vocab_count),
+                }
+            )
+        return out
+
+
+@app.get("/api/stages/{code}/curriculum")
+def api_stage_curriculum(code: str) -> dict[str, Any]:
+    with _open_db() as conn:
+        stage_row = conn.execute("SELECT * FROM stages WHERE code = ?", (code,)).fetchone()
+        if stage_row is None:
+            raise HTTPException(status_code=404, detail=f"Stage {code!r} not found")
+        concepts = []
+        for c in conn.execute(
+            "SELECT * FROM grammar_concepts WHERE stage_code = ? ORDER BY order_index", (code,)
+        ).fetchall():
+            d = dict(c)
+            d["examples"] = json.loads(d.pop("examples_json", "[]") or "[]")
+            concepts.append(d)
+        vocab = [
+            dict(v)
+            for v in conn.execute(
+                "SELECT * FROM vocab_items WHERE stage_code = ? ORDER BY lemma", (code,)
+            ).fetchall()
+        ]
+        stage_dict = dict(stage_row)
+        stage_dict["unlocked"] = bool(stage_dict["unlocked"])
+        stage_dict["mastered"] = bool(stage_dict["mastered"])
+        return {"stage": stage_dict, "concepts": concepts, "vocab": vocab}
+
+
+@app.post("/api/annotate")
+def api_annotate(payload: AnnotateRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        return annotate_german_text(payload.text, conn=conn)
+
+
+@app.get("/api/exercises/next")
+def api_exercises_next(
+    stage: str = Query(default="A1.1"),
+    mode: str = Query(default="practice"),
+    types: str | None = Query(default=None),
+) -> dict[str, Any]:
+    type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
+    gemini = GeminiClient()
+    with _open_db() as conn:
+        return get_next_exercise(conn, stage=stage, mode=mode, types=type_list, gemini=gemini)
+
+
+@app.post("/api/exercises/submit")
+def api_exercises_submit(payload: ExerciseSubmitRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return submit_exercise(conn, payload.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/exams/start")
+def api_exams_start(payload: ExamStartRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return start_exam(conn, stage=payload.stage, mode=payload.mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/exams/{exam_id}/submit")
+def api_exams_submit(exam_id: str, payload: ExamSubmitRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return submit_exam(
+                conn,
+                exam_id=exam_id,
+                answers=[item.model_dump() for item in payload.answers],
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/speaking/evaluate")
+async def api_speaking_evaluate(request: Request) -> dict[str, Any]:
+    content_type = request.headers.get("content-type", "").lower()
+
+    target_text = ""
+    spoken_text: str | None = None
+    audio_bytes: bytes | None = None
+    filename = "audio.webm"
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        target_text = str(form.get("target_text", "")).strip()
+        raw_spoken = form.get("spoken_text")
+        if raw_spoken is not None and str(raw_spoken).strip():
+            spoken_text = str(raw_spoken).strip()
+        audio_field = form.get("audio")
+        if audio_field is not None and hasattr(audio_field, "read"):
+            audio_bytes = await audio_field.read()
+            filename = getattr(audio_field, "filename", None) or "audio.webm"
+            if not audio_bytes and spoken_text is None:
+                raise HTTPException(status_code=400, detail="Uploaded audio file is empty")
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
+        target_text = str(body.get("target_text", "")).strip()
+        if "spoken_text" in body and body["spoken_text"] is not None:
+            spoken_text = str(body["spoken_text"])
+
+    try:
+        return evaluate_pronunciation(
+            target_text=target_text,
+            spoken_text=spoken_text,
+            audio_bytes=audio_bytes,
+            filename=filename,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/tts")
+def api_tts(
+    text: str = Query(default=""),
+    rate: float = Query(default=1.0),
+) -> Response:
+    try:
+        wav_bytes = synthesize_german_tts(text, rate=rate)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return Response(content=wav_bytes, media_type="audio/wav")
+
+
+@app.get("/api/daemon/ticker")
+def api_daemon_ticker() -> dict[str, Any]:
+    with _open_db() as conn:
+        vocab_rows = conn.execute(
+            "SELECT * FROM vocab_items WHERE pos = 'noun' ORDER BY stage_code, lemma"
+        ).fetchall()
+        if not vocab_rows:
+            raise HTTPException(status_code=404, detail="No vocabulary items available")
+
+        state = conn.execute("SELECT ticker_index FROM daemon_state WHERE id = 1").fetchone()
+        idx = int(state["ticker_index"]) if state is not None else 0
+        item = vocab_rows[idx % len(vocab_rows)]
+        next_idx = (idx + 1) % len(vocab_rows)
+        conn.execute(
+            "UPDATE daemon_state SET ticker_index = ?, updated_at = ? WHERE id = 1",
+            (next_idx, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+        return {
+            "vocab_id": item["id"],
+            "article": item["article"] or "",
+            "lemma": item["lemma"],
+            "plural": item["plural"] or "",
+            "en": item["en"],
+            "vi": item["vi"],
+            "stage": item["stage_code"],
+            "example_de": item["example_de"],
+            "example_en": item["example_en"],
+            "example_vi": item["example_vi"],
+        }
+
+
+@app.post("/api/daemon/snooze")
+def api_daemon_snooze(payload: SnoozeRequest) -> dict[str, Any]:
+    if payload.words_completed < REQUIRED_SNOOZE_WORDS:
+        return {
+            "snoozed_until": None,
+            "accepted": False,
+            "required_words": REQUIRED_SNOOZE_WORDS,
+        }
+
+    now = datetime.now(timezone.utc)
+    snoozed_until = (now + timedelta(minutes=payload.minutes)).isoformat()
+    with _open_db() as conn:
+        conn.execute(
+            """
+            UPDATE daemon_state
+            SET snoozed_until = ?, words_completed_since_snooze = 0, updated_at = ?
+            WHERE id = 1
+            """,
+            (snoozed_until, now.isoformat()),
+        )
+        conn.commit()
+    return {
+        "snoozed_until": snoozed_until,
+        "accepted": True,
+        "required_words": REQUIRED_SNOOZE_WORDS,
+    }
+
+
+@app.get("/api/stats")
+def api_stats() -> dict[str, Any]:
+    today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    with _open_db() as conn:
+        total_completed = conn.execute(
+            "SELECT COUNT(*) FROM exercise_history WHERE answered_at IS NOT NULL"
+        ).fetchone()[0]
+        today_completed = conn.execute(
+            "SELECT COUNT(*) FROM exercise_history WHERE answered_at LIKE ?",
+            (f"{today_prefix}%",),
+        ).fetchone()[0]
+        total_concepts = conn.execute("SELECT COUNT(*) FROM grammar_concepts").fetchone()[0]
+        mastered_concepts = conn.execute(
+            "SELECT COUNT(*) FROM user_concept_mastery WHERE mastery_score >= 0.75"
+        ).fetchone()[0]
+        active_row = conn.execute(
+            """
+            SELECT code FROM stages
+            WHERE unlocked = 1 AND mastered = 0
+            ORDER BY order_index ASC
+            LIMIT 1
+            """
+        ).fetchone()
+        if active_row is None:
+            active_row = conn.execute(
+                "SELECT code FROM stages WHERE unlocked = 1 ORDER BY order_index DESC LIMIT 1"
+            ).fetchone()
+        active_stage = active_row["code"] if active_row is not None else "A1.1"
+
+        weak_rows = conn.execute(
+            """
+            SELECT gc.id AS concept_id, gc.stage_code, gc.title_de, gc.title_en, gc.title_vi,
+                   ucm.mastery_score, ucm.attempts, ucm.correct_count
+            FROM user_concept_mastery ucm
+            JOIN grammar_concepts gc ON gc.id = ucm.concept_id
+            WHERE ucm.attempts > 0 AND ucm.mastery_score < 0.75
+            ORDER BY ucm.mastery_score ASC, ucm.attempts DESC
+            LIMIT 5
+            """
+        ).fetchall()
+        weak_concepts = [dict(r) for r in weak_rows]
+
+    return {
+        "today_completed": int(today_completed),
+        "total_completed": int(total_completed),
+        "mastered_concepts": int(mastered_concepts),
+        "total_concepts": int(total_concepts),
+        "active_stage": active_stage,
+        "weak_concepts": weak_concepts,
+    }
+
+
+_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if _FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=str(_FRONTEND_DIST), html=True), name="frontend")

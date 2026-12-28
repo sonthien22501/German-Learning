@@ -1,0 +1,252 @@
+export type GermanArticle = "der" | "die" | "das";
+
+export type GrammarRole =
+  | "case_article"
+  | "connector"
+  | "modal_verb"
+  | "separable_prefix"
+  | "noun"
+  | null;
+
+export type ExerciseType =
+  | "article_gender"
+  | "grammar_cloze"
+  | "sentence_order"
+  | "trilingual_translate"
+  | "speaking_repeat";
+
+export type ExamMode = "revision" | "mock_exam" | "limit_test";
+
+export type ThemeMode = "light" | "dark";
+
+export interface HealthResponse {
+  status: string;
+  stages: number;
+  gemini_enabled: boolean;
+  whisper_enabled: boolean;
+}
+
+export interface StageSummary {
+  code: string;
+  title_de: string;
+  title_en: string;
+  title_vi: string;
+  order_index: number;
+  unlocked: boolean;
+  mastered: boolean;
+  concept_count: number;
+  mastered_concepts: number;
+  vocab_count: number;
+}
+
+export interface StageDetail {
+  code: string;
+  title_de: string;
+  title_en: string;
+  title_vi: string;
+  order_index: number;
+  unlocked: boolean;
+  mastered: boolean;
+}
+
+export interface GrammarConcept {
+  id: string;
+  stage_code: string;
+  title_de: string;
+  title_en: string;
+  title_vi: string;
+  explanation_en: string;
+  explanation_vi: string;
+  formula: string;
+  examples: string[];
+  order_index: number;
+}
+
+export interface VocabItem {
+  id: string;
+  stage_code: string;
+  lemma: string;
+  article: GermanArticle | null;
+  plural: string;
+  pos: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+}
+
+export interface CurriculumResponse {
+  stage: StageDetail;
+  concepts: GrammarConcept[];
+  vocab: VocabItem[];
+}
+
+export interface AnnotatedToken {
+  text: string;
+  is_noun: boolean;
+  lemma: string;
+  article: GermanArticle | null;
+  plural: string;
+  omitted_article: boolean;
+  grammar_role: GrammarRole;
+  en: string;
+  vi: string;
+}
+
+export interface AnnotateResponse {
+  text: string;
+  tokens: AnnotatedToken[];
+}
+
+export interface GrammarRule {
+  title_de: string;
+  title_en: string;
+  title_vi: string;
+  explanation_en: string;
+  explanation_vi: string;
+}
+
+export interface ExerciseResponse {
+  exercise_id: string;
+  question_hash: string;
+  stage: string;
+  concept_id: string;
+  vocab_id: string | null;
+  exercise_type: ExerciseType;
+  prompt_de: string;
+  prompt_en: string;
+  prompt_vi: string;
+  annotated_tokens: AnnotatedToken[];
+  options: string[];
+  expected_hint: string;
+  grammar_rule: GrammarRule;
+}
+
+export interface ExerciseSubmitRequest {
+  exercise_id: string;
+  question_hash: string;
+  concept_id: string | null;
+  vocab_id: string | null;
+  answer: string;
+}
+
+export interface ExerciseSubmitResponse {
+  correct: boolean;
+  expected_answer: string;
+  user_answer: string;
+  explanation_en: string;
+  explanation_vi: string;
+  annotated_solution: AnnotatedToken[];
+  next_review_days: number;
+  variant_queued: boolean;
+}
+
+export interface ExamQuestion {
+  question_id: string;
+  question_hash: string;
+  stage: string;
+  concept_id: string;
+  exercise_type: ExerciseType;
+  prompt_de: string;
+  prompt_en: string;
+  prompt_vi: string;
+  annotated_tokens: AnnotatedToken[];
+  options: string[];
+  expected_hint: string;
+}
+
+export interface ExamStartResponse {
+  exam_id: string;
+  stage: string;
+  mode: ExamMode;
+  pass_threshold: number;
+  questions: ExamQuestion[];
+}
+
+export interface ExamAnswerItem {
+  question_id: string;
+  answer: string;
+}
+
+export interface ExamQuestionResult {
+  question_id: string;
+  concept_id: string;
+  correct: boolean;
+  user_answer: string;
+  expected_answer: string;
+  explanation_en: string;
+  explanation_vi: string;
+}
+
+export interface ExamSubmitResponse {
+  exam_id: string;
+  score_pct: number;
+  passed: boolean;
+  unlocked_next_stage: string | null;
+  results: ExamQuestionResult[];
+}
+
+export type WordPronunciationStatus = "exact" | "close" | "wrong" | "missed";
+
+export interface SpeakingWordResult {
+  target: string;
+  spoken: string;
+  status: WordPronunciationStatus;
+  tip_en: string;
+  tip_vi: string;
+}
+
+export interface SpeakingResult {
+  overall_score: number;
+  transcript: string;
+  words: SpeakingWordResult[];
+  summary_en: string;
+  summary_vi: string;
+}
+
+export interface SpeakingEvaluateRequest {
+  target_text: string;
+  spoken_text?: string;
+  audio?: Blob;
+  filename?: string;
+}
+
+export interface TickerItem {
+  vocab_id: string;
+  article: GermanArticle | "";
+  lemma: string;
+  plural: string;
+  en: string;
+  vi: string;
+  stage: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+}
+
+export interface SnoozeResponse {
+  snoozed_until: string | null;
+  accepted: boolean;
+  required_words: number;
+}
+
+export interface WeakConcept {
+  concept_id: string;
+  stage_code: string;
+  title_de: string;
+  title_en: string;
+  title_vi: string;
+  mastery_score: number;
+  attempts: number;
+  correct_count: number;
+}
+
+export interface StatsResponse {
+  today_completed: number;
+  total_completed: number;
+  mastered_concepts: number;
+  total_concepts: number;
+  active_stage: string;
+  weak_concepts: WeakConcept[];
+}

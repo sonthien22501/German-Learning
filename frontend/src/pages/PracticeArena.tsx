@@ -1,0 +1,463 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight, CheckCircle2, RotateCcw, XCircle } from "lucide-react";
+import { getNextExercise, submitExercise } from "../api/client";
+import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
+import { SpeakingLab } from "../components/SpeakingLab";
+import { UmlautBar } from "../components/UmlautBar";
+import type {
+  ExerciseResponse,
+  ExerciseSubmitResponse,
+  ExerciseType,
+} from "../types";
+
+const STAGES = [
+  "A1.1",
+  "A1.2",
+  "A2.1",
+  "A2.2",
+  "B1.1",
+  "B1.2",
+  "B2.1",
+  "B2.2",
+] as const;
+
+const TYPE_OPTIONS: Array<{ value: "all" | ExerciseType; label: string }> = [
+  { value: "all", label: "All exercise types" },
+  { value: "article_gender", label: "Article gender" },
+  { value: "grammar_cloze", label: "Grammar cloze" },
+  { value: "sentence_order", label: "Sentence order" },
+  { value: "trilingual_translate", label: "Translation" },
+  { value: "speaking_repeat", label: "Speaking repeat" },
+];
+
+interface PracticeArenaProps {
+  activeStage: string;
+  onStageChange: (stage: string) => void;
+  onExerciseCompleted?: (correct: boolean) => void;
+}
+
+function getArticleOptionClass(opt: string, selected: boolean): string {
+  const lower = opt.toLowerCase();
+  if (lower === "der") {
+    return selected
+      ? "gender-der ring-2 ring-offset-1"
+      : "gender-der opacity-90 hover:opacity-100";
+  }
+  if (lower === "die") {
+    return selected
+      ? "gender-die ring-2 ring-offset-1"
+      : "gender-die opacity-90 hover:opacity-100";
+  }
+  if (lower === "das") {
+    return selected
+      ? "gender-das ring-2 ring-offset-1"
+      : "gender-das opacity-90 hover:opacity-100";
+  }
+  return selected
+    ? "bauhaus-btn-primary"
+    : "bauhaus-btn-secondary hover:opacity-100";
+}
+
+export function PracticeArena({
+  activeStage,
+  onStageChange,
+  onExerciseCompleted,
+}: PracticeArenaProps) {
+  const [selectedType, setSelectedType] = useState<"all" | ExerciseType>("all");
+  const [showAllArticles, setShowAllArticles] = useState(true);
+  const [exercise, setExercise] = useState<ExerciseResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [answer, setAnswer] = useState("");
+  const [result, setResult] = useState<ExerciseSubmitResponse | null>(null);
+  const [sessionCount, setSessionCount] = useState(0);
+  const [sessionCorrect, setSessionCorrect] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const loadNext = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setResult(null);
+    setAnswer("");
+    try {
+      const types = selectedType === "all" ? undefined : [selectedType];
+      const next = await getNextExercise(activeStage, "practice", types);
+      setExercise(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load exercise.");
+    } finally {
+      setLoading(false);
+    }
+  }, [activeStage, selectedType]);
+
+  useEffect(() => {
+    void loadNext();
+  }, [loadNext]);
+
+  function handleInsertUmlaut(char: string) {
+    const input = inputRef.current;
+    if (!input) {
+      setAnswer((prev) => prev + char);
+      return;
+    }
+    const start = input.selectionStart ?? answer.length;
+    const end = input.selectionEnd ?? answer.length;
+    const next = answer.slice(0, start) + char + answer.slice(end);
+    setAnswer(next);
+    requestAnimationFrame(() => {
+      input.focus();
+      input.setSelectionRange(start + char.length, start + char.length);
+    });
+  }
+
+  async function handleSubmit() {
+    if (!exercise || !answer.trim()) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await submitExercise({
+        exercise_id: exercise.exercise_id,
+        question_hash: exercise.question_hash,
+        concept_id: exercise.concept_id,
+        vocab_id: exercise.vocab_id,
+        answer: answer.trim(),
+      });
+      setResult(res);
+      setSessionCount((c) => c + 1);
+      if (res.correct) setSessionCorrect((c) => c + 1);
+      onExerciseCompleted?.(res.correct);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not submit your answer.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const isChoiceMode =
+    exercise !== null &&
+    exercise.options.length > 0 &&
+    (exercise.exercise_type === "article_gender" ||
+      exercise.exercise_type === "grammar_cloze");
+
+  const isOrderMode =
+    exercise !== null &&
+    exercise.exercise_type === "sentence_order" &&
+    exercise.options.length > 0;
+
+  return (
+    <div className="space-y-6">
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 border-b pb-4"
+        style={{ borderColor: "var(--border)" }}
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="stage-select"
+              className="text-type-sm font-medium"
+              style={{ color: "var(--muted)" }}
+            >
+              Stage
+            </label>
+            <select
+              id="stage-select"
+              value={activeStage}
+              onChange={(e) => onStageChange(e.target.value)}
+              className="min-h-11 cursor-pointer rounded-md border px-3 text-type-sm font-medium"
+              style={{
+                backgroundColor: "var(--surface)",
+                borderColor: "var(--border-strong)",
+                color: "var(--text)",
+              }}
+            >
+              {STAGES.map((stage) => (
+                <option key={stage} value={stage}>
+                  {stage}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="type-select"
+              className="text-type-sm font-medium"
+              style={{ color: "var(--muted)" }}
+            >
+              Type
+            </label>
+            <select
+              id="type-select"
+              value={selectedType}
+              onChange={(e) =>
+                setSelectedType(e.target.value as "all" | ExerciseType)
+              }
+              className="min-h-11 cursor-pointer rounded-md border px-3 text-type-sm font-medium"
+              style={{
+                backgroundColor: "var(--surface)",
+                borderColor: "var(--border-strong)",
+                color: "var(--text)",
+              }}
+            >
+              {TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+            type="button"
+            onClick={() => setShowAllArticles((v) => !v)}
+            aria-pressed={showAllArticles}
+          >
+            {showAllArticles ? "Articles: All" : "Articles: Omitted"}
+          </button>
+        </div>
+
+        <p
+          className="text-type-sm m-0 tabular-nums"
+          style={{ color: "var(--muted)" }}
+        >
+          Session: {sessionCorrect}/{sessionCount} correct
+        </p>
+      </div>
+
+      {error && (
+        <p
+          role="alert"
+          className="status-err m-0 rounded-md border px-4 py-3 text-type-sm"
+        >
+          {error}
+        </p>
+      )}
+
+      {loading && !exercise && (
+        <p className="text-type-body m-0" style={{ color: "var(--muted)" }}>
+          Loading next German exercise...
+        </p>
+      )}
+
+      {exercise && (
+        <article
+          className="space-y-6 rounded-xl border p-5 sm:p-6"
+          style={{
+            backgroundColor: "var(--surface)",
+            borderColor: "var(--border)",
+          }}
+        >
+          <div className="space-y-2">
+            <h1 className="text-type-heading font-semibold">
+              {exercise.grammar_rule.title_de}
+            </h1>
+            <p className="text-type-body m-0">{exercise.prompt_en}</p>
+            <p className="text-type-sm m-0" style={{ color: "var(--muted)" }}>
+              {exercise.prompt_vi}
+            </p>
+          </div>
+
+          {exercise.exercise_type === "speaking_repeat" ? (
+            <SpeakingLab
+              targetText={exercise.prompt_de}
+              onResult={(res) => {
+                setSessionCount((c) => c + 1);
+                if (res.overall_score >= 80) setSessionCorrect((c) => c + 1);
+                onExerciseCompleted?.(res.overall_score >= 80);
+              }}
+            />
+          ) : (
+            <>
+              <div
+                className="rounded-lg px-4 py-4 text-type-heading"
+                style={{ backgroundColor: "var(--surface-subtle)" }}
+              >
+                <GermanAnnotatedText
+                  tokens={exercise.annotated_tokens}
+                  showAllArticles={showAllArticles}
+                />
+              </div>
+
+              {isChoiceMode && (
+                <div
+                  className="flex flex-wrap gap-2.5"
+                  role="group"
+                  aria-label="Answer options"
+                >
+                  {exercise.options.map((opt) => {
+                    const selected = answer === opt;
+                    return (
+                      <button
+                        className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-5 text-type-body font-semibold ${getArticleOptionClass(opt, selected)}`}
+                        key={opt}
+                        type="button"
+                        onClick={() => setAnswer(opt)}
+                        aria-pressed={selected}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {isOrderMode && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-2">
+                    {exercise.options.map((word, idx) => (
+                      <button
+                        className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                        key={`${word}-${idx}`}
+                        type="button"
+                        onClick={() =>
+                          setAnswer((prev) =>
+                            prev.trim() ? `${prev.trim()} ${word}` : word,
+                          )
+                        }
+                      >
+                        {word}
+                      </button>
+                    ))}
+                    <button
+                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                      type="button"
+                      onClick={() => setAnswer("")}
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      <span>Clear</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!isChoiceMode && (
+                <div className="space-y-2.5">
+                  <label
+                    htmlFor="practice-answer"
+                    className="text-type-sm block font-medium"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    Your German answer
+                  </label>
+                  <input
+                    ref={inputRef}
+                    id="practice-answer"
+                    type="text"
+                    value={answer}
+                    onChange={(e) => setAnswer(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !result && answer.trim()) {
+                        void handleSubmit();
+                      }
+                    }}
+                    placeholder={exercise.expected_hint || "Type in German..."}
+                    className="w-full rounded-md border px-3.5 py-2.5 text-type-body"
+                    style={{
+                      backgroundColor: "var(--surface)",
+                      borderColor: "var(--border-strong)",
+                      color: "var(--text)",
+                    }}
+                  />
+                  <UmlautBar onInsert={handleInsertUmlaut} />
+                </div>
+              )}
+
+              {exercise.expected_hint && !result && (
+                <p
+                  className="text-type-sm m-0"
+                  style={{ color: "var(--muted)" }}
+                >
+                  Hint: {exercise.expected_hint}
+                </p>
+              )}
+
+              {result && (
+                <div
+                  className={`space-y-3 rounded-lg border p-4 ${result.correct ? "status-ok" : "status-err"}`}
+                  role="status"
+                >
+                  <div className="flex items-center gap-2 font-semibold">
+                    {result.correct ? (
+                      <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                    ) : (
+                      <XCircle className="h-5 w-5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {result.correct
+                        ? "Correct answer"
+                        : `Expected: ${result.expected_answer}`}
+                    </span>
+                  </div>
+                  {result.annotated_solution.length > 0 && (
+                    <div
+                      className="rounded-md px-3 py-2 text-type-body"
+                      style={{
+                        backgroundColor: "var(--surface)",
+                        color: "var(--text)",
+                      }}
+                    >
+                      <GermanAnnotatedText
+                        tokens={result.annotated_solution}
+                        showAllArticles={true}
+                      />
+                    </div>
+                  )}
+                  <p
+                    className="text-type-body m-0"
+                    style={{ color: "var(--text)" }}
+                  >
+                    {result.explanation_en}
+                  </p>
+                  <p
+                    className="text-type-sm m-0"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    {result.explanation_vi}
+                  </p>
+                  <p
+                    className="text-type-sm m-0"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    Next review in {result.next_review_days} day(s)
+                    {result.variant_queued
+                      ? ". A fresh variant is queued for this concept."
+                      : "."}
+                  </p>
+                </div>
+              )}
+            </>
+          )}
+
+          <div
+            className="flex flex-wrap items-center gap-3 border-t pt-4"
+            style={{ borderColor: "var(--border)" }}
+          >
+            {exercise.exercise_type !== "speaking_repeat" && (
+              <button
+                className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                type="button"
+                onClick={() => void handleSubmit()}
+                disabled={submitting || !answer.trim()}
+              >
+                <span>{submitting ? "Checking..." : "Check answer"}</span>
+              </button>
+            )}
+            <button
+              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+              type="button"
+              onClick={() => void loadNext()}
+              disabled={loading}
+            >
+              <span>Next exercise</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </article>
+      )}
+    </div>
+  );
+}
