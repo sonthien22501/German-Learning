@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 from app.db import get_connection, init_db
@@ -61,6 +62,57 @@ def test_gemini_translate_subtitles_batch_parses_json_response() -> None:
             "vi": "Tôi đang học tiếng Đức.",
         }
     }
+
+
+def test_gemini_translate_subtitles_batch_preserves_completed_chunks_on_partial_failure() -> None:
+    import json
+
+    client = GeminiClient(api_key="test-key")
+    lines = [f"Satz Nummer {i}." for i in range(26)]
+    chunk1_translations = [
+        {"de": line, "en": f"EN {i}", "vi": f"VI {i}"} for i, line in enumerate(lines[:25])
+    ]
+
+    class FakeResp:
+        def __init__(self, text: str) -> None:
+            self._text = text
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"candidates": [{"content": {"parts": [{"text": self._text}]}}]}
+
+    valid_chunk1 = FakeResp(json.dumps({"translations": chunk1_translations}))
+
+    # Case 1: chunk 2 raises network error
+    with patch(
+        "app.services.gemini_client.httpx.post",
+        side_effect=[valid_chunk1, httpx.ConnectError("boom")],
+    ):
+        result = client.translate_subtitles_batch(lines)
+
+    assert result is not None
+    assert len(result) == 25
+    assert result[lines[0]] == {"en": "EN 0", "vi": "VI 0"}
+    assert result[lines[24]] == {"en": "EN 24", "vi": "VI 24"}
+
+    # Case 2: chunk 2 returns malformed JSON
+    with patch(
+        "app.services.gemini_client.httpx.post",
+        side_effect=[valid_chunk1, FakeResp("{not valid json")],
+    ):
+        result_bad_json = client.translate_subtitles_batch(lines)
+
+    assert result_bad_json is not None
+    assert len(result_bad_json) == 25
+
+    # Case 3: all chunks fail -> returns None
+    with patch(
+        "app.services.gemini_client.httpx.post",
+        side_effect=[httpx.ConnectError("fail 1"), httpx.ConnectError("fail 2")],
+    ):
+        assert client.translate_subtitles_batch(lines) is None
 
 
 def test_enrich_subtitles_offline_annotates_nouns_and_builds_gloss(

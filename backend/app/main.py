@@ -60,6 +60,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
+    # shortcut: chrome-extension://.+ allows local unpacked dev extensions whose IDs vary per machine; pin to chrome-extension://<store-id> once published
     allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|chrome-extension://.+|https://www\.youtube\.com)$",
     allow_credentials=True,
     allow_methods=["*"],

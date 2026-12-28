@@ -1,4 +1,9 @@
 import {
+  loadChromeSettings,
+  saveChromeSettings,
+  sendRuntimeMessage,
+} from "../chromeBridge";
+import {
   DEFAULT_SETTINGS,
   isValidLocalBackendUrl,
   normalizeBackendUrl,
@@ -13,8 +18,6 @@ export interface SettingsStorageAdapter {
   load: () => Promise<ExtensionSettings>;
   save: (next: ExtensionSettings) => Promise<void>;
 }
-
-const STORAGE_KEY = "dc_settings";
 
 const BOOLEAN_FIELDS: Array<[string, keyof ExtensionSettings]> = [
   ["toggle-enabled", "enabled"],
@@ -132,40 +135,9 @@ export async function initPopup(
 }
 
 const chromeStorageAdapter: SettingsStorageAdapter = {
-  load: () =>
-    new Promise((resolve) => {
-      chrome.storage.sync.get(STORAGE_KEY, (data) => {
-        const saved = data[STORAGE_KEY] as
-          Partial<ExtensionSettings> | undefined;
-        resolve({ ...DEFAULT_SETTINGS, ...(saved ?? {}) });
-      });
-    }),
-  save: (next) =>
-    new Promise((resolve) => {
-      chrome.storage.sync.set({ [STORAGE_KEY]: next }, () => resolve());
-    }),
+  load: loadChromeSettings,
+  save: saveChromeSettings,
 };
-
-function chromeSendMessage(
-  msg: BackgroundRequest,
-): Promise<BackgroundResponse> {
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage(
-      msg,
-      (response: BackgroundResponse | undefined) => {
-        if (chrome.runtime.lastError || !response) {
-          resolve({
-            ok: false,
-            offline: true,
-            error: chrome.runtime.lastError?.message ?? "No response",
-          });
-          return;
-        }
-        resolve(response);
-      },
-    );
-  });
-}
 
 if (
   typeof chrome !== "undefined" &&
@@ -173,6 +145,6 @@ if (
   typeof chrome?.runtime?.sendMessage === "function"
 ) {
   document.addEventListener("DOMContentLoaded", () => {
-    void initPopup(document, chromeStorageAdapter, chromeSendMessage);
+    void initPopup(document, chromeStorageAdapter, sendRuntimeMessage);
   });
 }

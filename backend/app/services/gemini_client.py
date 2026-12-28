@@ -122,7 +122,7 @@ class GeminiClient:
                 text = body["candidates"][0]["content"]["parts"][0]["text"]
                 parsed = self._extract_json_object(text)
                 if not parsed or not isinstance(parsed.get("translations"), list):
-                    return None
+                    continue
                 for entry in parsed["translations"]:
                     if not isinstance(entry, dict):
                         continue
@@ -139,7 +139,7 @@ class GeminiClient:
                     ):
                         results[de.strip()] = {"en": en.strip(), "vi": vi.strip()}
             except Exception:
-                return None
+                continue
 
         return results or None
 

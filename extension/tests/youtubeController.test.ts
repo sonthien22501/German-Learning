@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { YouTubeSubtitleController } from "../src/content/youtubeController";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  defaultPlayAudioBase64,
+  YouTubeSubtitleController,
+} from "../src/content/youtubeController";
 import {
   DEFAULT_SETTINGS,
   type BackgroundRequest,
@@ -252,6 +255,7 @@ describe("YouTubeSubtitleController", () => {
       fetchPageHtml: vi.fn().mockResolvedValue("<html>no tracks</html>"),
       fetchTrackText: vi.fn().mockResolvedValue(""),
       sendMessage,
+      liveDebounceMs: 0,
     });
 
     controller.start();
@@ -326,5 +330,120 @@ describe("YouTubeSubtitleController", () => {
     expect(video.currentTime).toBeCloseTo(1.0, 2);
 
     controller.destroy();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("debounces live caption mutations, drops stale live responses, and cancels pending timer on destroy", async () => {
+    vi.useFakeTimers();
+    const { player } = setupYouTubeDom();
+
+    const pending: Array<(res: BackgroundResponse) => void> = [];
+    const sendMessage = vi.fn().mockImplementation(
+      () =>
+        new Promise<BackgroundResponse>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue("<html>no tracks</html>"),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage,
+      liveDebounceMs: 180,
+    });
+
+    controller.start();
+    await controller.handleNavigate("live-debounce");
+
+    const seg = player.querySelector(".ytp-caption-segment") as HTMLElement;
+
+    // Two rapid mutations within 50ms collapse into a single ENRICH_CUES call
+    seg.textContent = "Ich";
+    await Promise.resolve();
+    vi.advanceTimersByTime(50);
+    seg.textContent = "Ich trinke Kaffee";
+    await Promise.resolve();
+    vi.advanceTimersByTime(179);
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "ENRICH_CUES",
+        cues: [expect.objectContaining({ text_de: "Ich trinke Kaffee" })],
+      }),
+    );
+
+    // Emit a newer live caption request while request 1 is still in flight
+    seg.textContent = "Ich trinke Tee";
+    await Promise.resolve();
+    vi.advanceTimersByTime(180);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+
+    // Resolve request 2 first, then stale request 1
+    pending[1]({
+      ok: true,
+      data: {
+        video_id: "live-debounce",
+        gemini_enabled: false,
+        cues: [makeEnrichedCue("Ich trinke Tee")],
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    pending[0]({
+      ok: true,
+      data: {
+        video_id: "live-debounce",
+        gemini_enabled: false,
+        cues: [makeEnrichedCue("STALE_KAFFEE")],
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const host = player.querySelector("[data-dc-overlay]") as HTMLElement;
+    expect(host.shadowRoot!.querySelector(".dc-line-vi")?.textContent).toBe(
+      "VI: Ich trinke Tee",
+    );
+    expect(host.shadowRoot!.textContent).not.toContain("STALE_KAFFEE");
+
+    // Emit another mutation and destroy before debounce fires -> no orphan request
+    seg.textContent = "Nach Destroy";
+    await Promise.resolve();
+    controller.destroy();
+    vi.advanceTimersByTime(500);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("revokes blob URL when audio.play() rejects in defaultPlayAudioBase64", async () => {
+    const createSpy = vi.fn(() => "blob:mock-audio-url");
+    const revokeSpy = vi.fn();
+    vi.stubGlobal("URL", {
+      createObjectURL: createSpy,
+      revokeObjectURL: revokeSpy,
+    });
+
+    class FakeAudio extends EventTarget {
+      play = vi.fn(() => Promise.reject(new Error("autoplay blocked")));
+    }
+    vi.stubGlobal("Audio", FakeAudio);
+
+    await expect(
+      defaultPlayAudioBase64(btoa("wav"), "audio/wav"),
+    ).rejects.toThrow("autoplay blocked");
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(revokeSpy).toHaveBeenCalledTimes(1);
+    expect(revokeSpy).toHaveBeenCalledWith("blob:mock-audio-url");
   });
 });
