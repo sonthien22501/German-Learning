@@ -62,7 +62,7 @@ const OVERLAY_STYLES = `
   inset: 0;
   z-index: 60;
   pointer-events: none;
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums;
 }
 

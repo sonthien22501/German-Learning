@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DeutschCompanion</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="popup-header">
+        <div class="brand">
+          <svg
+            class="brand-mark"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect width="24" height="24" rx="5" fill="#0f1218" />
+            <rect x="4" y="5" width="16" height="3" rx="1.5" fill="#3b82f6" />
+            <rect
+              x="4"
+              y="10.5"
+              width="14"
+              height="3"
+              rx="1.5"
+              fill="#f43f5e"
+            />
+            <rect x="4" y="16" width="11" height="3" rx="1.5" fill="#10b981" />
+          </svg>
+          <h1>DeutschCompanion</h1>
+        </div>
+        <label class="switch" for="toggle-enabled">
+          <input id="toggle-enabled" type="checkbox" checked />
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="sr-only">Enable YouTube subtitles</span>
+        </label>
+      </header>
+
+      <div id="dc-status" class="status-bar" role="status" aria-live="polite">
+        Checking Local Brain...
+      </div>
+
+      <section class="group" aria-label="Subtitle tracks">
+        <div class="row">
+          <label for="toggle-showDE">German (with noun genders)</label>
+          <label class="switch" for="toggle-showDE">
+            <input id="toggle-showDE" type="checkbox" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="row">
+          <label for="toggle-showVI">Vietnamese translation</label>
+          <label class="switch" for="toggle-showVI">
+            <input id="toggle-showVI" type="checkbox" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="row">
+          <label for="toggle-showEN">English translation</label>
+          <label class="switch" for="toggle-showEN">
+            <input id="toggle-showEN" type="checkbox" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="group" aria-label="Learning aids">
+        <div class="row">
+          <label for="toggle-showAllArticles">Show all [der/die/das]</label>
+          <label class="switch" for="toggle-showAllArticles">
+            <input id="toggle-showAllArticles" type="checkbox" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="row">
+          <label for="toggle-showGrammarHighlights">Grammar highlights</label>
+          <label class="switch" for="toggle-showGrammarHighlights">
+            <input id="toggle-showGrammarHighlights" type="checkbox" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="row">
+          <label for="toggle-autoPauseOnLookup">Auto-pause on word click</label>
+          <label class="switch" for="toggle-autoPauseOnLookup">
+            <input id="toggle-autoPauseOnLookup" type="checkbox" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="row">
+          <label for="toggle-hideNativeCaptions"
+            >Hide native YouTube captions</label
+          >
+          <label class="switch" for="toggle-hideNativeCaptions">
+            <input id="toggle-hideNativeCaptions" type="checkbox" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="row">
+          <label for="select-fontSize">Subtitle size</label>
+          <select id="select-fontSize" class="select">
+            <option value="sm">Small</option>
+            <option value="md" selected>Medium</option>
+            <option value="lg">Large</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="group" aria-label="Local Brain connection">
+        <label class="field-label" for="input-backendUrl"
+          >Local Brain URL</label
+        >
+        <div class="url-row">
+          <input
+            id="input-backendUrl"
+            class="input"
+            type="url"
+            value="http://127.0.0.1:8765"
+            placeholder="http://127.0.0.1:8765"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <button id="btn-save-url" class="btn" type="button">Save</button>
+        </div>
+        <p id="dc-url-error" class="error-text" hidden></p>
+      </section>
+
+      <footer class="popup-footer">
+        <a
+          id="link-studio"
+          class="studio-link"
+          href="http://127.0.0.1:8765"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Open Study Studio
+        </a>
+        <p class="hint">Alt+D toggle · Alt+A articles · Alt+← replay</p>
+      </footer>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
