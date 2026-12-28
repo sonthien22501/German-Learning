@@ -466,4 +466,62 @@ describe("SubtitleOverlay", () => {
 
     overlay.destroy();
   });
+
+  it("uses explicit px font sizes with zero rem units and supports xl + A−/A+ step buttons", () => {
+    const onStepFontSize = vi.fn();
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+      onStepFontSize,
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+    const css = root.querySelector("style")?.textContent ?? "";
+
+    expect(css).not.toMatch(/\drem\b/);
+    expect(css).toContain("--dc-font-de: 22px;");
+    expect(css).toContain("--dc-font-de: 30px;");
+    expect(css).toContain(':host([data-size="xl"])');
+
+    overlay.remount(parent, "side", "prepend");
+    const decBtn = root.querySelector(
+      ".dc-btn-font-dec",
+    ) as HTMLButtonElement | null;
+    const incBtn = root.querySelector(
+      ".dc-btn-font-inc",
+    ) as HTMLButtonElement | null;
+    expect(decBtn).not.toBeNull();
+    expect(incBtn).not.toBeNull();
+    expect(decBtn!.getAttribute("aria-label")).toBe("Decrease subtitle size");
+    expect(incBtn!.getAttribute("aria-label")).toBe("Increase subtitle size");
+    expect(decBtn!.disabled).toBe(false);
+    expect(incBtn!.disabled).toBe(false);
+
+    decBtn!.click();
+    expect(onStepFontSize).toHaveBeenLastCalledWith(-1);
+    incBtn!.click();
+    expect(onStepFontSize).toHaveBeenLastCalledWith(1);
+
+    overlay.updateSettings({ ...DEFAULT_SETTINGS, fontSize: "sm" });
+    expect(
+      (root.querySelector(".dc-btn-font-dec") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (root.querySelector(".dc-btn-font-inc") as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    overlay.updateSettings({ ...DEFAULT_SETTINGS, fontSize: "xl" });
+    expect(host.getAttribute("data-size")).toBe("xl");
+    expect(
+      (root.querySelector(".dc-btn-font-dec") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(
+      (root.querySelector(".dc-btn-font-inc") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    overlay.destroy();
+  });
 });

@@ -19,6 +19,7 @@ export interface SubtitleOverlayCallbacks {
   onChangePlacement?: (placement: SubtitlePlacement) => void;
   onToggleAllArticles?: () => void;
   onReplayCue?: () => void;
+  onStepFontSize?: (delta: -1 | 1) => void;
 }
 
 const PLACEMENT_OPTIONS: Array<{ value: SubtitlePlacement; label: string }> = [
@@ -69,9 +70,9 @@ const OVERLAY_STYLES = `
   --dc-warn-bg: #451a03;
   --dc-warn-border: rgba(252, 211, 77, 0.35);
 
-  --dc-font-de: 1.1875rem;
-  --dc-font-sub: 0.9375rem;
-  --dc-font-sm: 0.8125rem;
+  --dc-font-de: 22px;
+  --dc-font-sub: 17px;
+  --dc-font-sm: 14px;
   --dc-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   position: absolute;
@@ -140,15 +141,21 @@ const OVERLAY_STYLES = `
 }
 
 :host([data-size="sm"]) {
-  --dc-font-de: 1rem;
-  --dc-font-sub: 0.8125rem;
-  --dc-font-sm: 0.8125rem;
+  --dc-font-de: 18px;
+  --dc-font-sub: 15px;
+  --dc-font-sm: 13px;
 }
 
 :host([data-size="lg"]) {
-  --dc-font-de: 1.4375rem;
-  --dc-font-sub: 1.0625rem;
-  --dc-font-sm: 0.875rem;
+  --dc-font-de: 26px;
+  --dc-font-sub: 20px;
+  --dc-font-sm: 15px;
+}
+
+:host([data-size="xl"]) {
+  --dc-font-de: 30px;
+  --dc-font-sub: 22px;
+  --dc-font-sm: 16px;
 }
 
 *, *::before, *::after {
@@ -199,12 +206,22 @@ const OVERLAY_STYLES = `
 :host([data-mode="below"]) .dc-card,
 :host([data-mode="side"]) .dc-card {
   width: 100%;
-  padding: 12px 16px;
   background: var(--dc-dock-bg);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: none;
+}
+
+:host([data-mode="below"]) .dc-card {
+  min-height: 120px;
+  padding: 14px 18px;
   gap: 10px;
+}
+
+:host([data-mode="side"]) .dc-card {
+  min-height: 220px;
+  padding: 16px 18px;
+  gap: 12px;
 }
 
 .dc-dock-header {
@@ -280,6 +297,11 @@ const OVERLAY_STYLES = `
   outline-offset: 2px;
 }
 
+.dc-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .dc-cue-body {
   display: flex;
   flex-direction: column;
@@ -319,7 +341,7 @@ const OVERLAY_STYLES = `
   flex-wrap: wrap;
   justify-content: center;
   align-items: baseline;
-  gap: 2px 5px;
+  gap: 4px 6px;
 }
 
 :host([data-mode="side"]) .dc-line-de {
@@ -328,14 +350,14 @@ const OVERLAY_STYLES = `
 
 .dc-line-vi {
   font-size: var(--dc-font-sub);
-  line-height: 1.35;
+  line-height: 1.45;
   color: var(--dc-vi);
   font-weight: 500;
 }
 
 .dc-line-en {
   font-size: var(--dc-font-sub);
-  line-height: 1.35;
+  line-height: 1.45;
   color: var(--dc-en);
   font-weight: 400;
 }
@@ -873,6 +895,37 @@ export class SubtitleOverlay {
       this.callbacks.onToggleAllArticles?.();
     });
     controls.appendChild(articlesBtn);
+
+    const fontGroup = document.createElement("div");
+    fontGroup.className = "dc-seg";
+    fontGroup.setAttribute("role", "group");
+    fontGroup.setAttribute("aria-label", "Subtitle size");
+
+    const decBtn = document.createElement("button");
+    decBtn.type = "button";
+    decBtn.className = "dc-seg-btn dc-btn-font-dec";
+    decBtn.setAttribute("aria-label", "Decrease subtitle size");
+    decBtn.title = "Decrease subtitle size";
+    decBtn.disabled = this.settings.fontSize === "sm";
+    decBtn.textContent = "A\u2212";
+    decBtn.addEventListener("click", () => {
+      this.callbacks.onStepFontSize?.(-1);
+    });
+
+    const incBtn = document.createElement("button");
+    incBtn.type = "button";
+    incBtn.className = "dc-seg-btn dc-btn-font-inc";
+    incBtn.setAttribute("aria-label", "Increase subtitle size");
+    incBtn.title = "Increase subtitle size";
+    incBtn.disabled = this.settings.fontSize === "xl";
+    incBtn.textContent = "A+";
+    incBtn.addEventListener("click", () => {
+      this.callbacks.onStepFontSize?.(1);
+    });
+
+    fontGroup.appendChild(decBtn);
+    fontGroup.appendChild(incBtn);
+    controls.appendChild(fontGroup);
 
     const replayBtn = document.createElement("button");
     replayBtn.type = "button";

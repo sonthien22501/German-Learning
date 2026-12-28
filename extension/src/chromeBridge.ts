@@ -1,5 +1,6 @@
 import {
   DEFAULT_SETTINGS,
+  isOverlayFontSize,
   isSubtitlePlacement,
   type BackgroundRequest,
   type BackgroundResponse,
@@ -15,6 +16,7 @@ function mergeSettings(
   merged.placement = isSubtitlePlacement(saved?.placement)
     ? saved.placement
     : "below";
+  merged.fontSize = isOverlayFontSize(saved?.fontSize) ? saved.fontSize : "md";
   return merged;
 }
 

@@ -4,6 +4,7 @@ import {
   BookMarked,
   BookOpen,
   Compass,
+  GraduationCap,
   Lightbulb,
   Mic,
   Moon,
@@ -17,6 +18,7 @@ import {
 import { SpeakingLab } from "./components/SpeakingLab";
 import { ExamCenter } from "./pages/ExamCenter";
 import { KnowledgeHub } from "./pages/KnowledgeHub";
+import { LearnStudio } from "./pages/LearnStudio";
 import { PopupMode } from "./pages/PopupMode";
 import { PracticeArena } from "./pages/PracticeArena";
 import { Roadmap } from "./pages/Roadmap";
@@ -24,13 +26,14 @@ import { Textbooks } from "./pages/Textbooks";
 import type { ExamMode, StatsResponse, ThemeMode } from "./types";
 
 type ActiveTab =
-  "practice" | "roadmap" | "exam" | "speaking" | "textbooks" | "hub";
+  "learn" | "practice" | "roadmap" | "exam" | "speaking" | "textbooks" | "hub";
 
 const NAV_ITEMS: Array<{
   id: ActiveTab;
   label: string;
   Icon: typeof BookOpen;
 }> = [
+  { id: "learn", label: "Learn", Icon: GraduationCap },
   { id: "practice", label: "Practice", Icon: BookOpen },
   { id: "roadmap", label: "Roadmap", Icon: Compass },
   { id: "exam", label: "Exam", Icon: Award },
@@ -51,7 +54,7 @@ export function App() {
     new URLSearchParams(window.location.search).get("mode") === "popup";
 
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
-  const [tab, setTab] = useState<ActiveTab>("practice");
+  const [tab, setTab] = useState<ActiveTab>("learn");
   const [activeStage, setActiveStage] = useState("A1.1");
   const [examInitialMode, setExamInitialMode] =
     useState<ExamMode>("limit_test");
@@ -147,10 +150,10 @@ export function App() {
       >
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6 lg:flex-nowrap">
           <a
-            href="#practice"
+            href="#learn"
             onClick={(e) => {
               e.preventDefault();
-              setTab("practice");
+              setTab("learn");
             }}
             className="font-display shrink-0 text-type-heading font-bold no-underline"
             style={{ color: "var(--text)" }}
@@ -203,6 +206,17 @@ export function App() {
       </header>
 
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6">
+        {tab === "learn" && (
+          <LearnStudio
+            activeStage={activeStage}
+            onStageChange={setActiveStage}
+            onStartPractice={(stage) => {
+              setActiveStage(stage);
+              setTab("practice");
+            }}
+          />
+        )}
+
         {tab === "practice" && (
           <PracticeArena
             activeStage={activeStage}
@@ -216,6 +230,10 @@ export function App() {
           <Roadmap
             activeStage={activeStage}
             refreshKey={roadmapKey}
+            onLearnStage={(stage) => {
+              setActiveStage(stage);
+              setTab("learn");
+            }}
             onPracticeStage={(stage) => {
               setActiveStage(stage);
               setTab("practice");

@@ -716,4 +716,49 @@ describe("YouTubeSubtitleController", () => {
 
     controller.destroy();
   });
+
+  it("steps fontSize across sm -> md -> lg -> xl via docked A+ and A− buttons", () => {
+    setupYouTubeDom();
+    const below = document.createElement("div");
+    below.id = "below";
+    document.body.appendChild(below);
+
+    const onSettingsChange = vi.fn();
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: { ...DEFAULT_SETTINGS, fontSize: "sm" },
+      onSettingsChange,
+      fetchPageHtml: vi.fn().mockResolvedValue(""),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage: vi.fn().mockResolvedValue({ ok: false, error: "off" }),
+    });
+
+    controller.start();
+    const host = document.querySelector("[data-dc-overlay]") as HTMLElement;
+    const root = host.shadowRoot!;
+
+    (root.querySelector(".dc-btn-font-inc") as HTMLButtonElement).click();
+    expect(host.getAttribute("data-size")).toBe("md");
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fontSize: "md" }),
+    );
+
+    (root.querySelector(".dc-btn-font-inc") as HTMLButtonElement).click();
+    expect(host.getAttribute("data-size")).toBe("lg");
+
+    (root.querySelector(".dc-btn-font-inc") as HTMLButtonElement).click();
+    expect(host.getAttribute("data-size")).toBe("xl");
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fontSize: "xl" }),
+    );
+
+    (root.querySelector(".dc-btn-font-dec") as HTMLButtonElement).click();
+    expect(host.getAttribute("data-size")).toBe("lg");
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fontSize: "lg" }),
+    );
+
+    controller.destroy();
+  });
 });

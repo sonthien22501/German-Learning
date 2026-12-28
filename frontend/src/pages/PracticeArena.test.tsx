@@ -149,7 +149,7 @@ describe("PracticeArena and SpeakingLab", () => {
     vi.clearAllMocks();
   });
 
-  it("renders exercise with [die] badge, submits answer, shows DE/EN/VI feedback, and loads Next Exercise without caps", async () => {
+  it("masks articles and hides hint behind Show hint before submission, toggles Study this rule first, reveals solution after submission, and loads Next Exercise", async () => {
     vi.mocked(client.getNextExercise)
       .mockResolvedValueOnce(FIRST_EXERCISE)
       .mockResolvedValueOnce(SECOND_EXERCISE);
@@ -157,8 +157,42 @@ describe("PracticeArena and SpeakingLab", () => {
 
     render(<PracticeArena activeStage="A1.1" onStageChange={vi.fn()} />);
 
-    expect(await screen.findByText("[die]")).toBeInTheDocument();
+    expect(await screen.findByLabelText("blank")).toHaveTextContent("___");
+    expect(screen.queryByText("[die]")).not.toBeInTheDocument();
+    expect(screen.getByText("Tür").closest("button")).toBeNull();
     expect(screen.getByText(/Choose the definite article/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Articles:/i })).toBeDisabled();
+
+    // Hint is hidden until requested
+    expect(
+      screen.queryByText(/der \/ die \/ das \(die Türen\)/),
+    ).not.toBeInTheDocument();
+    const hintBtn = screen.getByRole("button", { name: "Show hint" });
+    expect(hintBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(hintBtn);
+    expect(
+      screen.getByText(/der \/ die \/ das \(die Türen\)/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide hint" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    // Collapsible grammar rule drawer
+    expect(
+      screen.queryByText("Every German noun has a grammatical gender."),
+    ).not.toBeInTheDocument();
+    const ruleBtn = screen.getByRole("button", {
+      name: "Study this rule first",
+    });
+    fireEvent.click(ruleBtn);
+    expect(ruleBtn).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByText("Every German noun has a grammatical gender."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Mọi danh từ tiếng Đức đều có giống ngữ pháp."),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "die" }));
     fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
@@ -169,6 +203,8 @@ describe("PracticeArena and SpeakingLab", () => {
     expect(
       screen.getByText("Tür là danh từ giống cái, dùng 'die'."),
     ).toBeInTheDocument();
+    // Revealed after submission
+    expect(screen.getAllByText("[die]").length).toBeGreaterThan(0);
 
     const nextBtn = screen.getByRole("button", { name: "Next exercise" });
     expect(nextBtn).toBeEnabled();
@@ -178,9 +214,18 @@ describe("PracticeArena and SpeakingLab", () => {
       await screen.findByText(/Translate into German/),
     ).toBeInTheDocument();
     expect(client.getNextExercise).toHaveBeenCalledTimes(2);
+    // Toggles reset on next exercise
+    expect(screen.getByRole("button", { name: "Show hint" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(
+      screen.getByRole("button", { name: "Study this rule first" }),
+    ).toHaveAttribute("aria-expanded", "false");
 
-    // Umlaut bar inserts directly into the text input
+    // Input placeholder does not spoil expected_hint
     const input = screen.getByLabelText("Your German answer");
+    expect(input).toHaveAttribute("placeholder", "Type in German...");
     fireEvent.change(input, { target: { value: "Die T" } });
     fireEvent.click(screen.getByRole("button", { name: "ü" }));
     expect((input as HTMLInputElement).value).toBe("Die Tü");

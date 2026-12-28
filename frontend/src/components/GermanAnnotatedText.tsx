@@ -4,8 +4,11 @@ import type { AnnotatedToken, GermanArticle } from "../types";
 interface GermanAnnotatedTextProps {
   tokens: AnnotatedToken[];
   showAllArticles?: boolean;
+  hideArticles?: boolean;
   className?: string;
 }
+
+const BLANK_TOKEN_RE = /^_{2,}$/;
 
 const NO_SPACE_BEFORE = new Set([".", ",", "!", "?", ";", ":", ")", "]", '"']);
 const NO_SPACE_AFTER = new Set(["(", "[", '"']);
@@ -27,6 +30,7 @@ function getArticleForCaseToken(text: string): GermanArticle | null {
 export function GermanAnnotatedText({
   tokens,
   showAllArticles = false,
+  hideArticles = false,
   className = "",
 }: GermanAnnotatedTextProps) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -67,7 +71,28 @@ export function GermanAnnotatedText({
             (NO_SPACE_BEFORE.has(token.text) || NO_SPACE_AFTER.has(prev.text));
           const spacingClass = idx === 0 || attachToPrev ? "" : "ml-1.5";
 
+          if (BLANK_TOKEN_RE.test(token.text)) {
+            return (
+              <span
+                key={`${token.text}-${idx}`}
+                className={`${spacingClass} inline-block min-w-14 border-b-2 border-dashed px-2 text-center font-semibold`}
+                style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
+                aria-label="blank"
+              >
+                {token.text}
+              </span>
+            );
+          }
+
           if (token.is_noun && token.article) {
+            if (hideArticles) {
+              return (
+                <span key={`${token.text}-${idx}`} className={spacingClass}>
+                  {token.text}
+                </span>
+              );
+            }
+
             const showPrefix = token.omitted_article || showAllArticles;
             const genderClass = getGenderClass(token.article);
             const isOpen = activeIndex === idx;
@@ -155,67 +180,70 @@ export function GermanAnnotatedText({
         })}
       </div>
 
-      {activeToken && activeToken.is_noun && activeToken.article && (
-        <div
-          role="dialog"
-          aria-label={`Details for ${activeToken.lemma}`}
-          className="noun-popover mt-3 w-full max-w-sm rounded-lg p-3"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <span
-                  className={`rounded border px-1.5 py-0.5 text-type-sm font-semibold ${getGenderClass(activeToken.article)}`}
-                >
-                  {activeToken.article}
-                </span>
-                <span className="font-display font-semibold">
-                  {activeToken.lemma}
-                </span>
+      {!hideArticles &&
+        activeToken &&
+        activeToken.is_noun &&
+        activeToken.article && (
+          <div
+            role="dialog"
+            aria-label={`Details for ${activeToken.lemma}`}
+            className="noun-popover mt-3 w-full max-w-sm rounded-lg p-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-type-sm font-semibold ${getGenderClass(activeToken.article)}`}
+                  >
+                    {activeToken.article}
+                  </span>
+                  <span className="font-display font-semibold">
+                    {activeToken.lemma}
+                  </span>
+                </div>
+                {activeToken.plural && (
+                  <p
+                    className="text-type-sm m-0"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    Plural:{" "}
+                    <strong style={{ color: "var(--text)" }}>
+                      {activeToken.plural}
+                    </strong>
+                  </p>
+                )}
+                {activeToken.en && (
+                  <p className="text-type-sm m-0">
+                    <span style={{ color: "var(--muted)" }}>EN:</span>{" "}
+                    <span>{activeToken.en}</span>
+                  </p>
+                )}
+                {activeToken.vi && (
+                  <p className="text-type-sm m-0">
+                    <span style={{ color: "var(--muted)" }}>VI:</span>{" "}
+                    <span>{activeToken.vi}</span>
+                  </p>
+                )}
+                {!activeToken.plural && !activeToken.en && !activeToken.vi && (
+                  <p
+                    className="text-type-sm m-0"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    Gender matched by German noun rule.
+                  </p>
+                )}
               </div>
-              {activeToken.plural && (
-                <p
-                  className="text-type-sm m-0"
-                  style={{ color: "var(--muted)" }}
-                >
-                  Plural:{" "}
-                  <strong style={{ color: "var(--text)" }}>
-                    {activeToken.plural}
-                  </strong>
-                </p>
-              )}
-              {activeToken.en && (
-                <p className="text-type-sm m-0">
-                  <span style={{ color: "var(--muted)" }}>EN:</span>{" "}
-                  <span>{activeToken.en}</span>
-                </p>
-              )}
-              {activeToken.vi && (
-                <p className="text-type-sm m-0">
-                  <span style={{ color: "var(--muted)" }}>VI:</span>{" "}
-                  <span>{activeToken.vi}</span>
-                </p>
-              )}
-              {!activeToken.plural && !activeToken.en && !activeToken.vi && (
-                <p
-                  className="text-type-sm m-0"
-                  style={{ color: "var(--muted)" }}
-                >
-                  Gender matched by German noun rule.
-                </p>
-              )}
+              <button
+                className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md text-type-sm font-medium"
+                type="button"
+                onClick={() => setActiveIndex(null)}
+                aria-label="Close noun details"
+              >
+                ×
+              </button>
             </div>
-            <button
-              className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md text-type-sm font-medium"
-              type="button"
-              onClick={() => setActiveIndex(null)}
-              aria-label="Close noun details"
-            >
-              ×
-            </button>
           </div>
-        </div>
-      )}
+        )}
     </div>
   );
 }

@@ -150,4 +150,58 @@ describe("GermanAnnotatedText", () => {
       expect(onInsert).toHaveBeenCalledWith(ch);
     }
   });
+
+  it("renders blank placeholder token and hides article badges, gender colors, and noun popover when hideArticles is true", () => {
+    const tokens: AnnotatedToken[] = [
+      {
+        text: "Ich",
+        is_noun: false,
+        lemma: "ich",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+      {
+        text: "___",
+        is_noun: false,
+        lemma: "___",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+      {
+        text: "Kaffee",
+        is_noun: true,
+        lemma: "Kaffee",
+        article: "der",
+        plural: "die Kaffees",
+        omitted_article: true,
+        grammar_role: "noun",
+        en: "coffee",
+        vi: "cà phê",
+      },
+    ];
+
+    render(
+      <GermanAnnotatedText
+        tokens={tokens}
+        showAllArticles={true}
+        hideArticles={true}
+      />,
+    );
+
+    const blank = screen.getByLabelText("blank");
+    expect(blank).toHaveTextContent("___");
+
+    expect(screen.queryByText("[der]")).not.toBeInTheDocument();
+    const kaffee = screen.getByText("Kaffee");
+    expect(kaffee.closest("button")).toBeNull();
+    expect(kaffee).not.toHaveClass("gender-der");
+  });
 });

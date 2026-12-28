@@ -86,7 +86,11 @@ export interface SaveVocabResponse {
   example_vi: string;
 }
 
-export type OverlayFontSize = "sm" | "md" | "lg";
+export type OverlayFontSize = "sm" | "md" | "lg" | "xl";
+
+export function isOverlayFontSize(value: unknown): value is OverlayFontSize {
+  return value === "sm" || value === "md" || value === "lg" || value === "xl";
+}
 
 export type SubtitlePlacement = "below" | "side" | "overlay";
 

@@ -6,7 +6,7 @@ from typing import Any
 
 from app.seed_data import VOCAB_ITEMS
 
-TOKEN_RE = re.compile(r"[A-Za-zÄÖÜäöüß]+|\d+|[^\s\w]")
+TOKEN_RE = re.compile(r"_{2,}|[A-Za-zÄÖÜäöüß]+|\d+|[^\s\w]")
 
 CASE_ARTICLES = {
     "der",

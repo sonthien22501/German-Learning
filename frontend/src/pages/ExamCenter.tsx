@@ -358,6 +358,11 @@ export function ExamCenter({
                     <GermanAnnotatedText
                       tokens={q.annotated_tokens}
                       showAllArticles={false}
+                      hideArticles={
+                        !result &&
+                        (q.exercise_type === "article_gender" ||
+                          q.exercise_type === "grammar_cloze")
+                      }
                     />
                   </div>
 
@@ -418,7 +423,7 @@ export function ExamCenter({
                             [q.question_id]: e.target.value,
                           }))
                         }
-                        placeholder={q.expected_hint || "Type your answer..."}
+                        placeholder="Type your answer..."
                         className="w-full rounded-md border px-3 py-2.5 text-type-body"
                         style={{
                           backgroundColor: "var(--surface)",

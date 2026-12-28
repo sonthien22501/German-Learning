@@ -1,0 +1,185 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { LearnStudio } from "./LearnStudio";
+import * as client from "../api/client";
+import type { CurriculumResponse, StageSummary } from "../types";
+
+vi.mock("../api/client", async () => {
+  const actual = await vi.importActual<typeof client>("../api/client");
+  return {
+    ...actual,
+    getCurriculum: vi.fn(),
+    getStages: vi.fn(),
+  };
+});
+
+const MOCK_STAGES: StageSummary[] = [
+  {
+    code: "A1.1",
+    title_de: "Erste Schritte",
+    title_en: "First Steps",
+    title_vi: "Bước đầu tiên",
+    order_index: 1,
+    unlocked: true,
+    mastered: false,
+    concept_count: 2,
+    mastered_concepts: 1,
+    vocab_count: 1,
+  },
+  {
+    code: "A1.2",
+    title_de: "Alltag",
+    title_en: "Daily Life",
+    title_vi: "Đời sống hàng ngày",
+    order_index: 2,
+    unlocked: false,
+    mastered: false,
+    concept_count: 2,
+    mastered_concepts: 0,
+    vocab_count: 1,
+  },
+];
+
+const MOCK_CURRICULUM: CurriculumResponse = {
+  stage: {
+    code: "A1.1",
+    title_de: "Erste Schritte",
+    title_en: "First Steps",
+    title_vi: "Bước đầu tiên",
+    order_index: 1,
+    unlocked: true,
+    mastered: false,
+  },
+  concepts: [
+    {
+      id: "c_1",
+      stage_code: "A1.1",
+      title_de: "Bestimmter Artikel: der / die / das",
+      title_en: "Definite Articles",
+      title_vi: "Mạo từ xác định",
+      explanation_en: "Every German noun has a grammatical gender.",
+      explanation_vi: "Mọi danh từ tiếng Đức đều có giống ngữ pháp.",
+      formula: "der (m.) / die (f.) / das (n.)",
+      examples: ["Der Kaffee ist heiß.", "Die Tür ist offen."],
+      order_index: 1,
+    },
+    {
+      id: "c_2",
+      stage_code: "A1.1",
+      title_de: "Verbposition im Aussagesatz",
+      title_en: "Verb in Second Position",
+      title_vi: "Vị trí động từ ở câu trần thuật",
+      explanation_en: "The conjugated verb always stands in position 2.",
+      explanation_vi: "Động từ đã chia luôn đứng ở vị trí số 2.",
+      formula: "Subjekt + Verb (Pos. 2) + Rest",
+      examples: ["Ich trinke Kaffee."],
+      order_index: 2,
+    },
+  ],
+  vocab: [
+    {
+      id: "v_1",
+      stage_code: "A1.1",
+      lemma: "Kaffee",
+      article: "der",
+      plural: "die Kaffees",
+      pos: "noun",
+      en: "coffee",
+      vi: "cà phê",
+      example_de: "Ich trinke einen Kaffee.",
+      example_en: "I drink a coffee.",
+      example_vi: "Tôi uống một ly cà phê.",
+    },
+  ],
+};
+
+describe("LearnStudio", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(client.getStages).mockResolvedValue(MOCK_STAGES);
+    vi.mocked(client.getCurriculum).mockResolvedValue(MOCK_CURRICULUM);
+  });
+
+  it("renders grammar lessons by default with formula, EN/VI explanations, step navigation, and Practice CTA", async () => {
+    const onStartPractice = vi.fn();
+    const onStageChange = vi.fn();
+
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={onStageChange}
+        onStartPractice={onStartPractice}
+      />,
+    );
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Bestimmter Artikel: der / die / das",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("der (m.) / die (f.) / das (n.)"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Every German noun has a grammatical gender."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Mọi danh từ tiếng Đức đều có giống ngữ pháp."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Der Kaffee ist heiß.")).toBeInTheDocument();
+    expect(screen.getByText(/1\/2 mastered/i)).toBeInTheDocument();
+
+    // Navigate to next lesson
+    fireEvent.click(screen.getByRole("button", { name: "Next lesson" }));
+    expect(
+      screen.getByRole("heading", { name: "Verbposition im Aussagesatz" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Subjekt + Verb (Pos. 2) + Rest"),
+    ).toBeInTheDocument();
+
+    // Navigate back
+    fireEvent.click(screen.getByRole("button", { name: "Previous lesson" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "Bestimmter Artikel: der / die / das",
+      }),
+    ).toBeInTheDocument();
+
+    // Change stage selector
+    fireEvent.change(screen.getByLabelText("Stage"), {
+      target: { value: "A1.2" },
+    });
+    expect(onStageChange).toHaveBeenCalledWith("A1.2");
+
+    // Practice CTA
+    fireEvent.click(screen.getByRole("button", { name: "Practice A1.1" }));
+    expect(onStartPractice).toHaveBeenCalledWith("A1.1");
+  });
+
+  it("switches to Vocabulary deck showing color-coded article, plural, EN/VI meanings, and TTS button", async () => {
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={vi.fn()}
+      />,
+    );
+
+    await screen.findByRole("heading", {
+      name: "Bestimmter Artikel: der / die / das",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Vocabulary" }));
+
+    expect(screen.getByText("Kaffee")).toBeInTheDocument();
+    const articleBadge = screen.getByText("der");
+    expect(articleBadge).toHaveClass("gender-der");
+    expect(screen.getByText(/die Kaffees/)).toBeInTheDocument();
+    expect(screen.getByText("coffee")).toBeInTheDocument();
+    expect(screen.getByText("cà phê")).toBeInTheDocument();
+    expect(screen.getByText("Ich trinke einen Kaffee.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Listen to Kaffee/i }),
+    ).toBeInTheDocument();
+  });
+});

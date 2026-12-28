@@ -7,6 +7,7 @@ import type {
   EnrichResponse,
   EnrichedCue,
   ExtensionSettings,
+  OverlayFontSize,
   RawCue,
   SaveVocabResponse,
   SubtitlePlacement,
@@ -477,6 +478,20 @@ export class YouTubeSubtitleController {
           }),
         onReplayCue: () => {
           this.replayCurrentCue();
+        },
+        onStepFontSize: (delta) => {
+          const sizes: OverlayFontSize[] = ["sm", "md", "lg", "xl"];
+          const currentIdx = sizes.indexOf(this.settings.fontSize);
+          const baseIdx = currentIdx >= 0 ? currentIdx : 1;
+          const nextIdx = Math.min(
+            sizes.length - 1,
+            Math.max(0, baseIdx + delta),
+          );
+          if (nextIdx === baseIdx) return;
+          this.updateAndEmitSettings({
+            ...this.settings,
+            fontSize: sizes[nextIdx],
+          });
         },
       });
       this.overlay.updateSettings(this.settings);

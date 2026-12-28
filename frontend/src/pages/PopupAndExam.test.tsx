@@ -222,6 +222,8 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Start limit test" }));
     await screen.findByText("Door article");
+    expect(screen.queryByText("[die]")).not.toBeInTheDocument();
+    expect(screen.getByText("Tür").closest("button")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "die" }));
     fireEvent.click(screen.getByRole("button", { name: "Submit exam" }));
@@ -230,14 +232,16 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
     expect(screen.getByText(/Stage A1.2 unlocked/i)).toBeInTheDocument();
   });
 
-  it("lists all 8 stages A1.1 through B2.2 with EN/VI titles and triggers Practice and Limit Test", async () => {
+  it("lists all 8 stages A1.1 through B2.2 with EN/VI titles and triggers Learn, Practice, and Limit Test", async () => {
     vi.mocked(client.getStages).mockResolvedValueOnce(STAGES_LIST);
+    const onLearn = vi.fn();
     const onPractice = vi.fn();
     const onLimitTest = vi.fn();
 
     render(
       <Roadmap
         activeStage="A1.1"
+        onLearnStage={onLearn}
         onPracticeStage={onPractice}
         onLimitTestStage={onLimitTest}
       />,
@@ -257,6 +261,9 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
       expect(screen.getByText(`Stage ${code} English`)).toBeInTheDocument();
       expect(screen.getByText(`Cấp độ ${code} Tiếng Việt`)).toBeInTheDocument();
     }
+
+    fireEvent.click(screen.getByRole("button", { name: "Learn A1.1" }));
+    expect(onLearn).toHaveBeenCalledWith("A1.1");
 
     fireEvent.click(screen.getByRole("button", { name: "Practice A1.1" }));
     expect(onPractice).toHaveBeenCalledWith("A1.1");
