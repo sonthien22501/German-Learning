@@ -244,25 +244,31 @@ def _build_dynamic_variant(
                         }
                     )
             elif ex_type == "trilingual_translate":
+                target_de = (example_de or "").strip() or display_head
+                target_en = (example_en or "").strip() or (en or "").strip() or target_de
+                target_vi = (example_vi or "").strip() or (vi or "").strip() or target_en
                 candidates.append(
                     {
                         "exercise_type": "trilingual_translate",
                         "prompt_de": f"{display_head} — ({en})",
-                        "prompt_en": f"Translate into German: '{example_en}'",
-                        "prompt_vi": f"Dịch sang tiếng Đức: '{example_vi}'",
-                        "expected_answer": example_de.rstrip(".!?"),
+                        "prompt_en": f"Translate into German: '{target_en}'",
+                        "prompt_vi": f"Dịch sang tiếng Đức: '{target_vi}'",
+                        "expected_answer": target_de.rstrip(".!?"),
                         "expected_hint": f"Uses {display_head}",
                         "options": [],
                     }
                 )
             elif ex_type == "speaking_repeat":
+                target_de = (example_de or "").strip() or display_head
+                target_en = (example_en or "").strip() or (en or "").strip() or target_de
+                target_vi = (example_vi or "").strip() or (vi or "").strip() or target_en
                 candidates.append(
                     {
                         "exercise_type": "speaking_repeat",
-                        "prompt_de": example_de,
-                        "prompt_en": f"Say aloud: '{example_en}'",
-                        "prompt_vi": f"Đọc to: '{example_vi}'",
-                        "expected_answer": example_de,
+                        "prompt_de": target_de,
+                        "prompt_en": f"Say aloud: '{target_en}'",
+                        "prompt_vi": f"Đọc to: '{target_vi}'",
+                        "expected_answer": target_de,
                         "expected_hint": (
                             f"Clear article: {display_head}"
                             if has_article
@@ -300,24 +306,27 @@ def _build_dynamic_variant(
             example_de = vocab["example_de"]
             example_en = vocab["example_en"]
             example_vi = vocab["example_vi"]
+            target_de = (example_de or "").strip() or display_head
+            target_en = (example_en or "").strip() or (vocab["en"] or "").strip() or target_de
+            target_vi = (example_vi or "").strip() or (vocab["vi"] or "").strip() or target_en
             for ex_type in non_noun_fallback_types:
                 if ex_type == "trilingual_translate":
                     cand = {
                         "exercise_type": "trilingual_translate",
                         "prompt_de": f"{display_head} — ({vocab['en']})",
-                        "prompt_en": f"Translate into German: '{example_en}'",
-                        "prompt_vi": f"Dịch sang tiếng Đức: '{example_vi}'",
-                        "expected_answer": example_de.rstrip(".!?"),
+                        "prompt_en": f"Translate into German: '{target_en}'",
+                        "prompt_vi": f"Dịch sang tiếng Đức: '{target_vi}'",
+                        "expected_answer": target_de.rstrip(".!?"),
                         "expected_hint": f"Uses {display_head}",
                         "options": [],
                     }
                 elif ex_type == "speaking_repeat":
                     cand = {
                         "exercise_type": "speaking_repeat",
-                        "prompt_de": example_de,
-                        "prompt_en": f"Say aloud: '{example_en}'",
-                        "prompt_vi": f"Đọc to: '{example_vi}'",
-                        "expected_answer": example_de,
+                        "prompt_de": target_de,
+                        "prompt_en": f"Say aloud: '{target_en}'",
+                        "prompt_vi": f"Đọc to: '{target_vi}'",
+                        "expected_answer": target_de,
                         "expected_hint": f"Key word: {display_head}",
                         "options": [],
                     }
@@ -372,7 +381,18 @@ def _build_dynamic_variant(
         }
 
     nonce = uuid.uuid4().hex[:4]
-    expected_de = fallback_vocab["example_de"].rstrip(".!?")
+    target_de = (fallback_vocab.get("example_de") or "").strip() or fallback_vocab["lemma"]
+    target_en = (
+        (fallback_vocab.get("example_en") or "").strip()
+        or (fallback_vocab.get("en") or "").strip()
+        or target_de
+    )
+    target_vi = (
+        (fallback_vocab.get("example_vi") or "").strip()
+        or (fallback_vocab.get("vi") or "").strip()
+        or target_en
+    )
+    expected_de = target_de.rstrip(".!?")
     prompt_de = f"{fallback_vocab['lemma']} ({fallback_vocab['en']}) [{nonce}]"
     q_hash = compute_question_hash(concept["id"], "trilingual_translate", prompt_de, expected_de)
     return {
@@ -381,8 +401,8 @@ def _build_dynamic_variant(
         "vocab_id": fallback_vocab["id"],
         "exercise_type": "trilingual_translate",
         "prompt_de": prompt_de,
-        "prompt_en": f"Translate into German: '{fallback_vocab['example_en']}'",
-        "prompt_vi": f"Dịch sang tiếng Đức: '{fallback_vocab['example_vi']}'",
+        "prompt_en": f"Translate into German: '{target_en}'",
+        "prompt_vi": f"Dịch sang tiếng Đức: '{target_vi}'",
         "expected_answer": expected_de,
         "expected_hint": f"Uses {fallback_vocab['lemma']}",
         "options": [],

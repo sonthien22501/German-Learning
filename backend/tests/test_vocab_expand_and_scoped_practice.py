@@ -263,3 +263,51 @@ def test_untranslated_de_placeholder_vocab_excluded(tmp_path: Path, monkeypatch)
             ex = client.get("/api/exercises/next?stage=A1.1")
             assert ex.status_code == 200
             assert ex.json().get("vocab_id") != "placeholder_de_1"
+
+
+def test_non_noun_empty_examples_fallback_to_lemma_and_translations(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, db_path = _make_client(tmp_path, monkeypatch)
+    with client:
+        with get_connection(db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO vocab_items (id, stage_code, lemma, article, plural, pos, en, vi, example_de, example_en, example_vi)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "empty_ex_verb",
+                    "A1.1",
+                    "lachen",
+                    None,
+                    "",
+                    "verb",
+                    "to laugh",
+                    "cười",
+                    "",
+                    "   ",
+                    "",
+                ),
+            )
+            conn.commit()
+
+        for ex_type in ("trilingual_translate", "speaking_repeat", "article_gender"):
+            r = client.get(
+                f"/api/exercises/next?stage=A1.1&types={ex_type}&vocab_ids=empty_ex_verb"
+            )
+            assert r.status_code == 200
+            ex = r.json()
+            assert ex["vocab_id"] == "empty_ex_verb"
+            assert ex["prompt_en"].strip() != ""
+            assert ex["prompt_vi"].strip() != ""
+            assert "''" not in ex["prompt_en"]
+            assert "''" not in ex["prompt_vi"]
+            assert "'   '" not in ex["prompt_en"]
+            with get_connection(db_path) as conn:
+                row = conn.execute(
+                    "SELECT expected_answer FROM exercise_history WHERE exercise_id = ?",
+                    (ex["exercise_id"],),
+                ).fetchone()
+            assert row is not None
+            assert row["expected_answer"].strip() != ""

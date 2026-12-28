@@ -113,6 +113,7 @@ ${EXTRA_ENV_ENTRIES}    </dict>
 </dict>
 </plist>
 EOF
+chmod 600 "${ENGINE_PLIST}"
 
 cat > "${DAEMON_PLIST}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

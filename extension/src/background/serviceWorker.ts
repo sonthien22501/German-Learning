@@ -255,7 +255,12 @@ export async function handleBackgroundMessage(
         };
       }
       const data = (await res.json()) as WordLookupResponse;
-      setCachedLookup(cacheKey, data);
+      if (
+        data.source === "gemini" ||
+        Boolean(data.en?.trim() || data.vi?.trim())
+      ) {
+        setCachedLookup(cacheKey, data);
+      }
       return { ok: true, data };
     }
 

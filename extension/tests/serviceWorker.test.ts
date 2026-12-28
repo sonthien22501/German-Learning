@@ -265,4 +265,59 @@ describe("handleBackgroundMessage", () => {
     expect(second).toEqual({ ok: true, data: lookupRes });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("does not cache offline empty LOOKUP_WORD misses and retries on next call", async () => {
+    const emptyLocal = {
+      word: "selten",
+      lemma: "selten",
+      pos: "",
+      article: "",
+      plural: "",
+      en: "",
+      vi: "",
+      note_en: "",
+      note_vi: "",
+      source: "local",
+    };
+    const filledLocal = {
+      ...emptyLocal,
+      en: "rarely",
+      vi: "hiếm khi",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(emptyLocal), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(filledLocal), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    const first = await handleBackgroundMessage(
+      { type: "LOOKUP_WORD", word: "selten" } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(first).toEqual({ ok: true, data: emptyLocal });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const second = await handleBackgroundMessage(
+      { type: "LOOKUP_WORD", word: "selten" } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(second).toEqual({ ok: true, data: filledLocal });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const third = await handleBackgroundMessage(
+      { type: "LOOKUP_WORD", word: "selten" } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(third).toEqual({ ok: true, data: filledLocal });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
