@@ -99,11 +99,20 @@
           </label>
         </div>
         <div class="row">
+          <label for="select-placement">Subtitle placement</label>
+          <select id="select-placement" class="select">
+            <option value="below" selected>Below video</option>
+            <option value="side">Side panel</option>
+            <option value="overlay">On video</option>
+          </select>
+        </div>
+        <div class="row">
           <label for="select-fontSize">Subtitle size</label>
           <select id="select-fontSize" class="select">
             <option value="sm">Small</option>
             <option value="md" selected>Medium</option>
             <option value="lg">Large</option>
+            <option value="xl">Extra large</option>
           </select>
         </div>
       </section>
@@ -137,7 +146,9 @@
         >
           Open Study Studio
         </a>
-        <p class="hint">Alt+D toggle · Alt+A articles · Alt+← replay</p>
+        <p class="hint">
+          Alt+D toggle · Alt+A articles · Alt+P position · Alt+← replay
+        </p>
       </footer>
     </main>
     <script src="popup.js"></script>

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  alignAnyPrimaryTrack,
   alignParallelTracks,
   extractCaptionTracksFromHtml,
   findActiveCue,
+  normalizeLiveCaptionText,
   parseJson3Captions,
   parseXmlCaptions,
   selectPreferredTracks,
@@ -153,5 +155,48 @@ describe("findActiveCue", () => {
     expect(findActiveCue(cues, 8500)).toBe(2);
     expect(findActiveCue(cues, 4200)).toBe(1);
     expect(findActiveCue([], 1000)).toBe(-1);
+  });
+});
+
+describe("normalizeLiveCaptionText", () => {
+  it("collapses YouTube ASR spacing around apostrophes and normalizes whitespace", () => {
+    expect(
+      normalizeLiveCaptionText("So today I ' m taking   Japan ' s food"),
+    ).toBe("So today I'm taking Japan's food");
+    expect(normalizeLiveCaptionText("We ' re sure you don ' t mind")).toBe(
+      "We're sure you don't mind",
+    );
+  });
+});
+
+describe("alignAnyPrimaryTrack", () => {
+  it("aligns around English track when German track is missing", () => {
+    const en = [
+      { start_ms: 1000, end_ms: 3000, text: "I drink coffee." },
+      { start_ms: 3500, end_ms: 5500, text: "It is warm." },
+    ];
+    const vi = [{ start_ms: 1100, end_ms: 2900, text: "Tôi uống cà phê." }];
+
+    const aligned = alignAnyPrimaryTrack([], vi, en, 400);
+    expect(aligned).toEqual([
+      {
+        index: 0,
+        start_ms: 1000,
+        end_ms: 3000,
+        text_de: "",
+        text_en: "I drink coffee.",
+        text_vi: "Tôi uống cà phê.",
+        source_lang: "en",
+      },
+      {
+        index: 1,
+        start_ms: 3500,
+        end_ms: 5500,
+        text_de: "",
+        text_en: "It is warm.",
+        text_vi: "",
+        source_lang: "en",
+      },
+    ]);
   });
 });

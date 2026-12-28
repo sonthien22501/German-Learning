@@ -30,6 +30,8 @@ export interface RawCue {
   text: string;
 }
 
+export type CaptionSourceLang = "de" | "en" | "vi" | "auto";
+
 export interface AlignedCue {
   index: number;
   start_ms: number;
@@ -37,6 +39,7 @@ export interface AlignedCue {
   text_de: string;
   text_en: string;
   text_vi: string;
+  source_lang?: CaptionSourceLang;
 }
 
 export interface EnrichedCue extends AlignedCue {
@@ -83,7 +86,32 @@ export interface SaveVocabResponse {
   example_vi: string;
 }
 
-export type OverlayFontSize = "sm" | "md" | "lg";
+export interface WordLookupResponse {
+  word: string;
+  lemma: string;
+  pos: string;
+  article: GermanArticle | "";
+  plural: string;
+  en: string;
+  vi: string;
+  note_en: string;
+  note_vi: string;
+  source: string;
+}
+
+export type OverlayFontSize = "sm" | "md" | "lg" | "xl";
+
+export function isOverlayFontSize(value: unknown): value is OverlayFontSize {
+  return value === "sm" || value === "md" || value === "lg" || value === "xl";
+}
+
+export type SubtitlePlacement = "below" | "side" | "overlay";
+
+export function isSubtitlePlacement(
+  value: unknown,
+): value is SubtitlePlacement {
+  return value === "below" || value === "side" || value === "overlay";
+}
 
 export interface ExtensionSettings {
   enabled: boolean;
@@ -96,6 +124,7 @@ export interface ExtensionSettings {
   autoPauseOnLookup: boolean;
   hideNativeCaptions: boolean;
   fontSize: OverlayFontSize;
+  placement: SubtitlePlacement;
   opacity: number;
 }
 
@@ -110,6 +139,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   autoPauseOnLookup: true,
   hideNativeCaptions: true,
   fontSize: "md",
+  placement: "below",
   opacity: 0.88,
 };
 
@@ -119,6 +149,7 @@ export type BackgroundRequest =
       type: "ENRICH_CUES";
       backendUrl?: string;
       videoId?: string | null;
+      videoTitle?: string | null;
       includeTranslations?: boolean;
       cues: AlignedCue[];
     }
@@ -132,6 +163,14 @@ export type BackgroundRequest =
       backendUrl?: string;
       text: string;
       rate?: number;
+    }
+  | {
+      type: "LOOKUP_WORD";
+      backendUrl?: string;
+      word: string;
+      sentence_de?: string;
+      sentence_en?: string;
+      sentence_vi?: string;
     };
 
 export type BackgroundResponse<T = unknown> =

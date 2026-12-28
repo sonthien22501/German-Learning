@@ -190,4 +190,134 @@ describe("handleBackgroundMessage", () => {
       expect.objectContaining({ method: "GET" }),
     );
   });
+
+  it("forwards videoTitle as video_title in POST /api/subtitles/enrich body", async () => {
+    const cue = makeCue(0, "Ich trinke Kaffee.");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          video_id: "vid-title",
+          gemini_enabled: false,
+          cues: [makeEnriched(cue)],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const res = await handleBackgroundMessage(
+      {
+        type: "ENRICH_CUES",
+        videoId: "vid-title",
+        videoTitle: "Morning Coffee in Berlin",
+        cues: [cue],
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(res.ok).toBe(true);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body ?? "{}"));
+    expect(body.video_id).toBe("vid-title");
+    expect(body.video_title).toBe("Morning Coffee in Berlin");
+  });
+
+  it("handles LOOKUP_WORD by POSTing to /api/lookup and caching by lowercased word", async () => {
+    const lookupRes = {
+      word: "müde",
+      lemma: "müde",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "tired",
+      vi: "mệt mỏi",
+      note_en: "Used after sein.",
+      note_vi: "Dùng sau sein.",
+      source: "gemini",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(lookupRes), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const first = await handleBackgroundMessage(
+      {
+        type: "LOOKUP_WORD",
+        word: "Müde",
+        sentence_de: "Ich bin müde.",
+      } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(first).toEqual({ ok: true, data: lookupRes });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/api/lookup",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    const second = await handleBackgroundMessage(
+      {
+        type: "LOOKUP_WORD",
+        word: "müde",
+        sentence_de: "Du bist müde.",
+      } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(second).toEqual({ ok: true, data: lookupRes });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not cache offline empty LOOKUP_WORD misses and retries on next call", async () => {
+    const emptyLocal = {
+      word: "selten",
+      lemma: "selten",
+      pos: "",
+      article: "",
+      plural: "",
+      en: "",
+      vi: "",
+      note_en: "",
+      note_vi: "",
+      source: "local",
+    };
+    const filledLocal = {
+      ...emptyLocal,
+      en: "rarely",
+      vi: "hiếm khi",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(emptyLocal), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(filledLocal), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    const first = await handleBackgroundMessage(
+      { type: "LOOKUP_WORD", word: "selten" } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(first).toEqual({ ok: true, data: emptyLocal });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const second = await handleBackgroundMessage(
+      { type: "LOOKUP_WORD", word: "selten" } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(second).toEqual({ ok: true, data: filledLocal });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const third = await handleBackgroundMessage(
+      { type: "LOOKUP_WORD", word: "selten" } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(third).toEqual({ ok: true, data: filledLocal });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

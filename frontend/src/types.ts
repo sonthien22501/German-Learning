@@ -99,6 +99,43 @@ export interface AnnotateResponse {
   tokens: AnnotatedToken[];
 }
 
+export interface WordLookupResponse {
+  word: string;
+  lemma: string;
+  pos: string;
+  article: GermanArticle | "";
+  plural: string;
+  en: string;
+  vi: string;
+  note_en: string;
+  note_vi: string;
+  source: string;
+}
+
+export interface SaveVocabResponse {
+  vocab_id: string;
+  already_saved: boolean;
+  stage_code: string;
+  lemma: string;
+  article: string;
+  plural: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+}
+
+export interface VocabExpandResponse {
+  stage_code: string;
+  topic: string;
+  gemini_enabled: boolean;
+  added_count: number;
+  skipped_duplicates: number;
+  total_stage_vocab: number;
+  items: VocabItem[];
+}
+
 export interface GrammarRule {
   title_de: string;
   title_en: string;
@@ -479,4 +516,54 @@ export interface ResourceUpdateRequest {
 export interface DeleteResponse {
   deleted: boolean;
   id: string;
+}
+
+export type PracticeSource = "stage" | "youtube";
+
+export interface WatchedVideoSummary {
+  video_id: string;
+  title: string;
+  cue_count: number;
+  first_watched_at: string;
+  last_watched_at: string;
+}
+
+export interface ImmersionVocabWord {
+  id: number;
+  lemma: string;
+  article: GermanArticle | "";
+  plural: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+  video_id: string;
+  video_title: string;
+  hit_count: number;
+  distinct_videos: number;
+  last_seen_at: string;
+  already_saved: boolean;
+  vocab_id: string | null;
+}
+
+export interface ImmersionDigestResponse {
+  total_videos: number;
+  total_mined_words: number;
+  saved_count: number;
+  videos: WatchedVideoSummary[];
+  words: ImmersionVocabWord[];
+}
+
+export interface ImmersionPromoteRequest {
+  words?: Array<{ lemma: string; article?: string }>;
+  top_n?: number;
+  stage_code?: string;
+}
+
+export interface ImmersionPromoteResponse {
+  promoted_count: number;
+  already_saved_count: number;
+  vocab_ids: string[];
+  items: Array<Record<string, unknown>>;
 }

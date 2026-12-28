@@ -3,19 +3,60 @@ from __future__ import annotations
 import base64
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 import httpx
+
+_DOTENV_CANDIDATES: tuple[Path, ...] = (
+    Path(__file__).resolve().parents[2] / ".env",
+    Path(__file__).resolve().parents[3] / ".env",
+)
+
+
+def _read_dotenv_values() -> dict[str, str]:
+    values: dict[str, str] = {}
+    for env_path in _DOTENV_CANDIDATES:
+        if not env_path.is_file():
+            continue
+        try:
+            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                if "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip().strip('"').strip("'")
+                if key and key not in values and val:
+                    values[key] = val
+        except OSError:
+            continue
+    return values
 
 
 class GeminiClient:
     """Optional Gemini REST API client with strict offline fallback."""
 
     def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
-        self._api_key = (
-            api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
+        dotenv_values: dict[str, str] = {}
+        env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        env_model = os.environ.get("GEMINI_MODEL", "").strip()
+
+        if (api_key is None and not env_key) or (model is None and not env_model):
+            dotenv_values = _read_dotenv_values()
+
+        if api_key is not None:
+            self._api_key = api_key.strip()
+        else:
+            self._api_key = env_key or dotenv_values.get("GEMINI_API_KEY", "").strip()
+
+        self.model = (
+            model or env_model or dotenv_values.get("GEMINI_MODEL", "") or "gemini-3.5-flash-lite"
         ).strip()
-        self.model = (model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")).strip()
 
     def is_enabled(self) -> bool:
         return bool(self._api_key)
@@ -142,6 +183,260 @@ class GeminiClient:
                 continue
 
         return results or None
+
+    def translate_to_trilingual_batch(
+        self, items: list[dict[str, str]]
+    ) -> dict[str, dict[str, str]] | None:
+        if not self.is_enabled() or not items:
+            return None
+
+        unique_items: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in items:
+            source = str(item.get("source") or "").strip()
+            if not source or source in seen:
+                continue
+            source_lang = str(item.get("source_lang") or "auto").strip().lower()
+            if source_lang not in ("de", "en", "vi", "auto"):
+                source_lang = "auto"
+            seen.add(source)
+            unique_items.append({"source": source, "source_lang": source_lang})
+
+        if not unique_items:
+            return None
+
+        results: dict[str, dict[str, str]] = {}
+        chunk_size = 25
+        for start in range(0, len(unique_items), chunk_size):
+            chunk = unique_items[start : start + chunk_size]
+            prompt = (
+                "Translate each subtitle item into natural, idiomatic everyday German (de), "
+                "natural English (en), and natural Vietnamese (vi). "
+                "If source_lang is 'de', keep 'de' identical to 'source'. "
+                "If source_lang is 'en' or 'vi', produce natural, idiomatic everyday German in 'de' "
+                "while keeping the original language accurate. "
+                "Return strict JSON only (no markdown) with exact schema: "
+                '{"translations": [{"source": "<exact input>", "de": "<natural idiomatic German>", '
+                '"en": "<natural English>", "vi": "<natural Vietnamese>"}]}.\n'
+                f"Items:\n{json.dumps(chunk, ensure_ascii=False)}"
+            )
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+            }
+            try:
+                resp = httpx.post(
+                    self._endpoint(),
+                    params={"key": self._api_key},
+                    json=payload,
+                    timeout=15.0,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                text = body["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = self._extract_json_object(text)
+                if not parsed or not isinstance(parsed.get("translations"), list):
+                    continue
+                for entry in parsed["translations"]:
+                    if not isinstance(entry, dict):
+                        continue
+                    source = entry.get("source")
+                    de = entry.get("de")
+                    en = entry.get("en")
+                    vi = entry.get("vi")
+                    if (
+                        isinstance(source, str)
+                        and isinstance(de, str)
+                        and isinstance(en, str)
+                        and isinstance(vi, str)
+                        and source.strip()
+                        and de.strip()
+                        and en.strip()
+                        and vi.strip()
+                    ):
+                        results[source.strip()] = {
+                            "de": de.strip(),
+                            "en": en.strip(),
+                            "vi": vi.strip(),
+                        }
+            except Exception:
+                continue
+
+        return results or None
+
+    def lookup_word(
+        self,
+        word: str,
+        sentence_de: str = "",
+        sentence_en: str = "",
+        sentence_vi: str = "",
+    ) -> dict[str, str] | None:
+        clean_word = word.strip()
+        if not self.is_enabled() or not clean_word:
+            return None
+
+        context_parts = []
+        if sentence_de.strip():
+            context_parts.append(f"German sentence: {sentence_de.strip()}")
+        if sentence_en.strip():
+            context_parts.append(f"English translation: {sentence_en.strip()}")
+        if sentence_vi.strip():
+            context_parts.append(f"Vietnamese translation: {sentence_vi.strip()}")
+        context_block = "\n".join(context_parts) if context_parts else "(no sentence context)"
+
+        prompt = (
+            "Explain this German word in context for an English/Vietnamese learner. "
+            "Return strict JSON only (no markdown) with exact keys: "
+            "lemma (dictionary base form), "
+            "pos (one of: noun, verb, adjective, adverb, preposition, conjunction, pronoun, particle, other), "
+            'article ("der", "die", "das", or "" if not a noun), '
+            'plural (plural form for nouns e.g. "die Bücher", else ""), '
+            "en (concise English meaning), "
+            "vi (concise Vietnamese meaning), "
+            "note_en (short 1-sentence learner note in context), "
+            "note_vi (short 1-sentence Vietnamese learner note in context).\n"
+            f"Word: {clean_word}\n"
+            f"{context_block}"
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+        }
+        valid_pos = {
+            "noun",
+            "verb",
+            "adjective",
+            "adverb",
+            "preposition",
+            "conjunction",
+            "pronoun",
+            "particle",
+            "other",
+        }
+        try:
+            resp = httpx.post(
+                self._endpoint(),
+                params={"key": self._api_key},
+                json=payload,
+                timeout=12.0,
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = self._extract_json_object(text)
+            if not parsed:
+                return None
+
+            en = str(parsed.get("en") or "").strip()
+            vi = str(parsed.get("vi") or "").strip()
+            if not en and not vi:
+                return None
+
+            raw_pos = str(parsed.get("pos") or "other").strip().lower()
+            pos = raw_pos if raw_pos in valid_pos else "other"
+            raw_article = str(parsed.get("article") or "").strip().lower()
+            article = raw_article if raw_article in ("der", "die", "das") else ""
+            lemma = str(parsed.get("lemma") or clean_word).strip() or clean_word
+
+            return {
+                "lemma": lemma,
+                "pos": pos,
+                "article": article,
+                "plural": str(parsed.get("plural") or "").strip(),
+                "en": en,
+                "vi": vi,
+                "note_en": str(parsed.get("note_en") or "").strip(),
+                "note_vi": str(parsed.get("note_vi") or "").strip(),
+            }
+        except Exception:
+            return None
+
+    def generate_vocab_pack(
+        self,
+        stage_code: str,
+        topic: str,
+        count: int,
+        excluded_lemmas: list[str],
+    ) -> list[dict[str, str]] | None:
+        if not self.is_enabled():
+            return None
+
+        clamped_count = max(1, min(20, int(count)))
+        clean_topic = (topic or "Everyday life").strip() or "Everyday life"
+        excluded_block = ", ".join(excluded_lemmas[:60]) if excluded_lemmas else "(none)"
+        prompt = (
+            f"Generate {clamped_count} fresh, high-frequency German vocabulary words for CEFR stage {stage_code} "
+            f"on the topic '{clean_topic}' for an English/Vietnamese learner. "
+            "Mix useful everyday nouns (with accurate der/die/das article and plural), verbs, adjectives, and adverbs. "
+            f"Do NOT include any of these already-known lemmas: {excluded_block}.\n"
+            "Return strict JSON only (no markdown) with exact schema: "
+            '{"words": [{"lemma": "...", "article": "der|die|das|", "plural": "...", '
+            '"pos": "noun|verb|adjective|adverb", "en": "...", "vi": "...", '
+            '"example_de": "...", "example_en": "...", "example_vi": "..."}]}. '
+            "For non-nouns set article to empty string '' and plural to ''."
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
+        }
+        valid_pos = {"noun", "verb", "adjective", "adverb"}
+        try:
+            resp = httpx.post(
+                self._endpoint(),
+                params={"key": self._api_key},
+                json=payload,
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = self._extract_json_object(text)
+            if not parsed or not isinstance(parsed.get("words"), list):
+                return None
+
+            out: list[dict[str, str]] = []
+            for entry in parsed["words"]:
+                if not isinstance(entry, dict):
+                    continue
+                lemma = str(entry.get("lemma") or "").strip()
+                en = str(entry.get("en") or "").strip()
+                vi = str(entry.get("vi") or "").strip()
+                if not lemma or not en or not vi:
+                    continue
+                raw_article = str(entry.get("article") or "").strip().lower()
+                if raw_article not in ("der", "die", "das", ""):
+                    continue
+                raw_pos = (
+                    str(entry.get("pos") or ("noun" if raw_article else "verb")).strip().lower()
+                )
+                pos = raw_pos if raw_pos in valid_pos else ("noun" if raw_article else "verb")
+                article = (
+                    raw_article if pos == "noun" and raw_article in ("der", "die", "das") else ""
+                )
+                if pos == "noun" and not article:
+                    continue
+                plural = str(entry.get("plural") or "").strip() if pos == "noun" else ""
+                example_de = str(entry.get("example_de") or "").strip() or (
+                    f"{article} {lemma}." if article else lemma
+                )
+                example_en = str(entry.get("example_en") or "").strip() or en
+                example_vi = str(entry.get("example_vi") or "").strip() or vi
+                out.append(
+                    {
+                        "lemma": lemma,
+                        "article": article,
+                        "plural": plural,
+                        "pos": pos,
+                        "en": en,
+                        "vi": vi,
+                        "example_de": example_de,
+                        "example_en": example_en,
+                        "example_vi": example_vi,
+                    }
+                )
+            return out or None
+        except Exception:
+            return None
 
     def transcribe_audio(self, audio_bytes: bytes, mime_type: str = "audio/webm") -> str | None:
         if not self.is_enabled() or not audio_bytes:

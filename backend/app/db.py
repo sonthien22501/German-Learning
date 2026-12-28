@@ -146,6 +146,48 @@ CREATE TABLE IF NOT EXISTS subtitle_cache (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS word_lookup_cache (
+    word_key TEXT PRIMARY KEY,
+    word TEXT NOT NULL,
+    lemma TEXT NOT NULL,
+    pos TEXT NOT NULL DEFAULT '',
+    article TEXT NOT NULL DEFAULT '',
+    plural TEXT NOT NULL DEFAULT '',
+    en TEXT NOT NULL DEFAULT '',
+    vi TEXT NOT NULL DEFAULT '',
+    note_en TEXT NOT NULL DEFAULT '',
+    note_vi TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'local',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS watched_videos (
+    video_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    cue_count INTEGER NOT NULL DEFAULT 0,
+    first_watched_at TEXT NOT NULL,
+    last_watched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS immersion_vocab_hits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lemma TEXT NOT NULL,
+    article TEXT NOT NULL DEFAULT '',
+    plural TEXT NOT NULL DEFAULT '',
+    en TEXT NOT NULL DEFAULT '',
+    vi TEXT NOT NULL DEFAULT '',
+    example_de TEXT NOT NULL DEFAULT '',
+    example_en TEXT NOT NULL DEFAULT '',
+    example_vi TEXT NOT NULL DEFAULT '',
+    video_id TEXT NOT NULL DEFAULT '',
+    video_title TEXT NOT NULL DEFAULT '',
+    hit_count INTEGER NOT NULL DEFAULT 1,
+    distinct_videos INTEGER NOT NULL DEFAULT 1,
+    video_ids_json TEXT NOT NULL DEFAULT '[]',
+    last_seen_at TEXT NOT NULL,
+    UNIQUE(lemma, article)
+);
+
 CREATE TABLE IF NOT EXISTS textbook_sources (
     id TEXT PRIMARY KEY,
     filename TEXT NOT NULL UNIQUE,
@@ -254,6 +296,12 @@ def init_db(db_path: str | Path) -> None:
 
 
 def seed_database(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "DELETE FROM user_vocab_mastery WHERE vocab_id IN (SELECT id FROM vocab_items WHERE id LIKE 'tb_v_%' AND (en LIKE '[DE]%' OR vi LIKE '[DE]%'))"
+    )
+    conn.execute(
+        "DELETE FROM vocab_items WHERE id LIKE 'tb_v_%' AND (en LIKE '[DE]%' OR vi LIKE '[DE]%')"
+    )
     conn.executemany(
         """
         INSERT OR IGNORE INTO stages (code, title_de, title_en, title_vi, order_index, unlocked, mastered)

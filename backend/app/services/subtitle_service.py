@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -154,6 +155,168 @@ _OFFLINE_GLOSS_WORDS: dict[str, tuple[str, str]] = {
 
 _PUNCT_ATTACH = {".", ",", "!", "?", ";", ":"}
 
+_VI_CHAR_RE = re.compile(
+    r"[ăâđêôơưĂÂĐÊÔƠƯ"
+    r"ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỷỹỵ"
+    r"ẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỶỸỴ]"
+)
+_DE_CHAR_RE = re.compile(r"[äöüßÄÖÜ]")
+_WORD_TOKEN_RE = re.compile(r"[a-zäöüß'’]+")
+
+_DE_MARKERS = {
+    "ich",
+    "nicht",
+    "und",
+    "der",
+    "die",
+    "das",
+    "den",
+    "dem",
+    "des",
+    "ein",
+    "eine",
+    "einen",
+    "einem",
+    "ist",
+    "sind",
+    "war",
+    "haben",
+    "habe",
+    "hat",
+    "wir",
+    "ihr",
+    "sie",
+    "mit",
+    "auf",
+    "für",
+    "aber",
+    "weil",
+    "dass",
+    "auch",
+    "noch",
+    "schon",
+    "heute",
+    "hier",
+    "oder",
+    "wenn",
+    "sehr",
+    "kann",
+    "muss",
+    "will",
+    "wird",
+    "werden",
+    "durch",
+    "zum",
+    "zur",
+    "im",
+    "am",
+    "aus",
+    "bei",
+    "nach",
+    "über",
+    "ohne",
+}
+
+_EN_MARKERS = {
+    "the",
+    "and",
+    "that",
+    "this",
+    "with",
+    "from",
+    "have",
+    "has",
+    "they",
+    "them",
+    "their",
+    "what",
+    "which",
+    "your",
+    "you",
+    "you're",
+    "don't",
+    "can't",
+    "won't",
+    "didn't",
+    "doesn't",
+    "isn't",
+    "aren't",
+    "it's",
+    "i'm",
+    "we're",
+    "they're",
+    "today",
+    "putting",
+    "taking",
+    "most",
+    "into",
+    "about",
+    "just",
+    "really",
+    "because",
+    "would",
+    "could",
+    "should",
+    "there",
+    "where",
+    "when",
+    "why",
+    "how",
+    "are",
+    "was",
+    "were",
+    "been",
+    "being",
+    "will",
+    "not",
+    "but",
+    "for",
+    "our",
+    "out",
+    "all",
+    "one",
+    "get",
+    "make",
+    "like",
+    "going",
+    "know",
+    "think",
+    "more",
+    "very",
+    "some",
+    "these",
+    "those",
+    "here",
+    "only",
+    "then",
+    "than",
+    "now",
+    "well",
+}
+
+_EN_CONTRACTIONS = {"i'm", "it's", "don't", "you're", "we're", "that's"}
+
+
+def detect_caption_language(text: str) -> str:
+    if not text:
+        return "de"
+    if _VI_CHAR_RE.search(text):
+        return "vi"
+    if _DE_CHAR_RE.search(text):
+        return "de"
+
+    raw_tokens = _WORD_TOKEN_RE.findall(text.lower())
+    tokens = [tok.replace("’", "'") for tok in raw_tokens]
+    de_score = sum(1 for tok in tokens if tok in _DE_MARKERS)
+    en_score = sum(1 for tok in tokens if tok in _EN_MARKERS)
+    has_en_contraction = any(tok in _EN_CONTRACTIONS or tok.endswith("'s") for tok in tokens)
+
+    if (en_score >= 2 and en_score > de_score) or (
+        en_score >= 1 and de_score == 0 and has_en_contraction
+    ):
+        return "en"
+    return "de"
+
 
 def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -162,6 +325,13 @@ def _iso_now() -> str:
 def _hash_de(text: str) -> str:
     normalized = " ".join(text.split()).lower()
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _hash_source(source_lang: str, text: str) -> str:
+    if source_lang == "de":
+        return _hash_de(text)
+    normalized = " ".join(text.split()).lower()
+    return hashlib.sha256(f"{source_lang}:{normalized}".encode("utf-8")).hexdigest()
 
 
 def _first_sense(value: str) -> str:
@@ -224,54 +394,115 @@ def enrich_subtitles(
     hashes_to_lookup: list[str] = []
 
     for cue in cues:
-        text_de = str(cue.get("text_de", "")).strip()
+        raw_de = str(cue.get("text_de", "")).strip()
         caller_en = str(cue.get("text_en") or "").strip()
         caller_vi = str(cue.get("text_vi") or "").strip()
+        raw_src_lang = str(cue.get("source_lang") or "auto").strip().lower()
+        if raw_src_lang not in ("de", "en", "vi", "auto"):
+            raw_src_lang = "auto"
+
+        if raw_src_lang == "en" or (raw_de == "" and caller_en != ""):
+            src_lang = "en"
+            source_text = caller_en or raw_de
+            caller_en = source_text
+            text_de = ""
+        elif raw_src_lang == "vi" or (raw_de == "" and caller_vi != ""):
+            src_lang = "vi"
+            source_text = caller_vi or raw_de
+            caller_vi = source_text
+            text_de = ""
+        elif raw_de != "":
+            if raw_src_lang == "de":
+                src_lang = "de"
+                source_text = raw_de
+                text_de = raw_de
+            else:
+                detected = detect_caption_language(raw_de)
+                if detected == "en" and not caller_en:
+                    src_lang = "en"
+                    caller_en = raw_de
+                    source_text = caller_en
+                    text_de = ""
+                elif detected == "vi" and not caller_vi:
+                    src_lang = "vi"
+                    caller_vi = raw_de
+                    source_text = caller_vi
+                    text_de = ""
+                else:
+                    src_lang = "de"
+                    source_text = raw_de
+                    text_de = raw_de
+        else:
+            src_lang = "de"
+            source_text = ""
+            text_de = ""
+
+        text_hash = _hash_source(src_lang, source_text) if source_text else ""
         entry: dict[str, Any] = {
             "index": int(cue.get("index", len(prepared))),
             "start_ms": int(cue.get("start_ms", 0)),
             "end_ms": int(cue.get("end_ms", 0)),
+            "source_lang": src_lang,
+            "source_text": source_text,
             "text_de": text_de,
             "caller_en": caller_en,
             "caller_vi": caller_vi,
-            "text_hash": _hash_de(text_de) if text_de else "",
+            "text_hash": text_hash,
             "tokens": annotate_german_text(text_de, conn=conn)["tokens"] if text_de else [],
         }
         prepared.append(entry)
-        if include_translations and text_de and not (caller_en and caller_vi):
-            hashes_to_lookup.append(entry["text_hash"])
+        if include_translations and text_hash:
+            if src_lang in ("en", "vi") or not (caller_en and caller_vi):
+                hashes_to_lookup.append(text_hash)
 
     cache_rows = _fetch_cache_rows(conn, hashes_to_lookup)
-    resolved: dict[str, tuple[str, str, str]] = {}  # hash -> (en, vi, source_label)
-    missing_by_hash: dict[str, str] = {}
+    # hash -> (de, en, vi, source_label)
+    resolved: dict[str, tuple[str, str, str, str]] = {}
+    missing_de: dict[str, str] = {}
+    missing_non_de: dict[str, tuple[str, str]] = {}
 
     for entry in prepared:
         h = entry["text_hash"]
-        if not include_translations or not h or (entry["caller_en"] and entry["caller_vi"]):
+        src_lang = entry["source_lang"]
+        if not include_translations or not h:
             continue
-        if h in resolved or h in missing_by_hash:
+        if src_lang == "de" and entry["caller_en"] and entry["caller_vi"]:
             continue
+        if h in resolved or h in missing_de or h in missing_non_de:
+            continue
+
         cached = cache_rows.get(h)
         if cached is not None:
             cached_src = cached["source"]
+            cached_de = cached["text_de"]
             cached_en = cached["text_en"]
             cached_vi = cached["text_vi"]
-            usable = (cached_src != "offline_gloss" or not gemini_enabled) and bool(
-                cached_en or cached_vi
-            )
-            if usable:
-                label = "cache" if cached_src in ("gemini", "youtube") else "offline_gloss"
-                resolved[h] = (cached_en, cached_vi, label)
-                continue
-        missing_by_hash[h] = entry["text_de"]
+            if src_lang == "de":
+                usable = (cached_src != "offline_gloss" or not gemini_enabled) and bool(
+                    cached_en or cached_vi
+                )
+                if usable:
+                    label = "cache" if cached_src in ("gemini", "youtube") else "offline_gloss"
+                    resolved[h] = (entry["text_de"], cached_en, cached_vi, label)
+                    continue
+            else:
+                usable = cached_src in ("gemini", "youtube") and bool(cached_de)
+                if usable:
+                    resolved[h] = (cached_de, cached_en, cached_vi, "cache")
+                    continue
+
+        if src_lang == "de":
+            missing_de[h] = entry["text_de"]
+        else:
+            missing_non_de[h] = (entry["source_text"], src_lang)
 
     now = _iso_now()
     db_dirty = False
 
-    if missing_by_hash and gemini_enabled:
-        batch_lines = list(dict.fromkeys(missing_by_hash.values()))
+    if missing_de and gemini_enabled:
+        batch_lines = list(dict.fromkeys(missing_de.values()))
         translated = client.translate_subtitles_batch(batch_lines) or {}
-        for h, text_de in list(missing_by_hash.items()):
+        for h, text_de in list(missing_de.items()):
             tr = translated.get(text_de)
             if tr and tr.get("en") and tr.get("vi"):
                 en_val = tr["en"].strip()
@@ -289,13 +520,13 @@ def enrich_subtitles(
                     """,
                     (h, text_de, en_val, vi_val, now),
                 )
-                resolved[h] = (en_val, vi_val, "gemini")
-                del missing_by_hash[h]
+                resolved[h] = (text_de, en_val, vi_val, "gemini")
+                del missing_de[h]
                 db_dirty = True
 
-    if missing_by_hash:
+    if missing_de:
         tokens_by_hash = {e["text_hash"]: e["tokens"] for e in prepared if e["text_hash"]}
-        for h, text_de in missing_by_hash.items():
+        for h, text_de in missing_de.items():
             gloss_en, gloss_vi = _build_offline_gloss(tokens_by_hash.get(h, []))
             conn.execute(
                 """
@@ -309,33 +540,85 @@ def enrich_subtitles(
                 """,
                 (h, text_de, gloss_en, gloss_vi, now),
             )
-            resolved[h] = (gloss_en, gloss_vi, "offline_gloss")
+            resolved[h] = (text_de, gloss_en, gloss_vi, "offline_gloss")
             db_dirty = True
+
+    if missing_non_de and gemini_enabled:
+        batch_items = [
+            {"source": source_text, "source_lang": src_lang}
+            for source_text, src_lang in missing_non_de.values()
+        ]
+        translated_multi = client.translate_to_trilingual_batch(batch_items) or {}
+        for h, (source_text, _src_lang) in missing_non_de.items():
+            tr = translated_multi.get(source_text)
+            if tr and tr.get("de") and tr.get("en") and tr.get("vi"):
+                de_val = tr["de"].strip()
+                en_val = tr["en"].strip()
+                vi_val = tr["vi"].strip()
+                conn.execute(
+                    """
+                    INSERT INTO subtitle_cache (text_hash, text_de, text_en, text_vi, source, updated_at)
+                    VALUES (?, ?, ?, ?, 'gemini', ?)
+                    ON CONFLICT(text_hash) DO UPDATE SET
+                        text_de = excluded.text_de,
+                        text_en = excluded.text_en,
+                        text_vi = excluded.text_vi,
+                        source = 'gemini',
+                        updated_at = excluded.updated_at
+                    """,
+                    (h, de_val, en_val, vi_val, now),
+                )
+                resolved[h] = (de_val, en_val, vi_val, "gemini")
+                db_dirty = True
 
     if db_dirty:
         conn.commit()
 
+    annotated_cache: dict[str, list[dict[str, Any]]] = {}
     out_cues: list[dict[str, Any]] = []
     for entry in prepared:
+        src_lang = entry["source_lang"]
         text_de = entry["text_de"]
         caller_en = entry["caller_en"]
         caller_vi = entry["caller_vi"]
         h = entry["text_hash"]
+        tokens = entry["tokens"]
 
-        if not text_de:
+        if src_lang in ("en", "vi"):
+            res = resolved.get(h)
+            if res is not None:
+                res_de, res_en, res_vi, res_src = res
+                out_de = res_de
+                out_en = caller_en or res_en
+                out_vi = caller_vi or res_vi
+                source = res_src
+                if out_de not in annotated_cache:
+                    annotated_cache[out_de] = annotate_german_text(out_de, conn=conn)["tokens"]
+                tokens = annotated_cache[out_de]
+            else:
+                out_de = ""
+                out_en = caller_en
+                out_vi = caller_vi
+                source = "needs_gemini" if include_translations else "none"
+                tokens = []
+        elif not text_de:
+            out_de = ""
             out_en = ""
             out_vi = ""
             source = "none"
         elif not include_translations:
+            out_de = text_de
             out_en = caller_en
             out_vi = caller_vi
             source = "youtube" if (caller_en and caller_vi) else "none"
         elif caller_en and caller_vi:
+            out_de = text_de
             out_en = caller_en
             out_vi = caller_vi
             source = "youtube"
         else:
-            fill_en, fill_vi, fill_src = resolved.get(h, ("", "", "none"))
+            out_de = text_de
+            _res_de, fill_en, fill_vi, fill_src = resolved.get(h, (text_de, "", "", "none"))
             if caller_en or caller_vi:
                 out_en = caller_en or fill_en
                 out_vi = caller_vi or fill_vi
@@ -350,11 +633,11 @@ def enrich_subtitles(
                 "index": entry["index"],
                 "start_ms": entry["start_ms"],
                 "end_ms": entry["end_ms"],
-                "text_de": text_de,
+                "text_de": out_de,
                 "text_en": out_en,
                 "text_vi": out_vi,
                 "translation_source": source,
-                "tokens": entry["tokens"],
+                "tokens": tokens,
             }
         )
 

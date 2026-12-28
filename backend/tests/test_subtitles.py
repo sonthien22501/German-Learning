@@ -340,3 +340,190 @@ def test_cors_allows_youtube_and_chrome_extension(tmp_path: Path, monkeypatch) -
             )
             assert resp.status_code == 200
             assert resp.headers.get("access-control-allow-origin") == origin
+
+
+def test_detect_caption_language_en_vi_de() -> None:
+    from app.services.subtitle_service import detect_caption_language
+
+    assert (
+        detect_caption_language(
+            "So today I'm putting that to the test by taking Japan's most popular foods"
+        )
+        == "en"
+    )
+    assert detect_caption_language("Hôm nay tôi thử món ăn ngon nhất ở Nhật") == "vi"
+    assert detect_caption_language("Heute stelle ich das auf die Probe") == "de"
+    assert detect_caption_language("Der Hund spielt im Park") == "de"
+    assert detect_caption_language("Arbeit macht Spaß") == "de"
+    assert detect_caption_language("Ich trinke Kaffee") == "de"
+
+
+def test_gemini_translate_to_trilingual_batch_offline_and_parse() -> None:
+    offline = GeminiClient(api_key="")
+    assert (
+        offline.translate_to_trilingual_batch([{"source": "Hello world", "source_lang": "en"}])
+        is None
+    )
+
+    client = GeminiClient(api_key="test-key")
+    fake_resp_body = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": (
+                                '{"translations": [{'
+                                '"source": "Today I test the food.", '
+                                '"de": "Heute teste ich das Essen.", '
+                                '"en": "Today I test the food.", '
+                                '"vi": "Hôm nay tôi thử món ăn."'
+                                "}]}"
+                            )
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+
+    class FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return fake_resp_body
+
+    with patch("app.services.gemini_client.httpx.post", return_value=FakeResp()):
+        result = client.translate_to_trilingual_batch(
+            [{"source": "Today I test the food.", "source_lang": "en"}]
+        )
+
+    assert result == {
+        "Today I test the food.": {
+            "de": "Heute teste ich das Essen.",
+            "en": "Today I test the food.",
+            "vi": "Hôm nay tôi thử món ăn.",
+        }
+    }
+
+
+def test_gemini_client_loads_dotenv_only_when_api_key_is_none(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    fake_env = tmp_path / ".env"
+    fake_env.write_text(
+        'GEMINI_API_KEY="from-dotenv-key"\nGEMINI_MODEL=gemini-2.5-pro\n',
+        encoding="utf-8",
+    )
+    with patch("app.services.gemini_client._DOTENV_CANDIDATES", (fake_env,)):
+        # Explicit empty string must NOT read .env
+        explicit_empty = GeminiClient(api_key="")
+        assert explicit_empty.is_enabled() is False
+
+        # Default (api_key=None) reads .env fallback
+        from_dotenv = GeminiClient()
+        assert from_dotenv.is_enabled() is True
+        assert from_dotenv.model == "gemini-2.5-pro"
+
+
+def test_enrich_subtitles_english_cue_translates_annotates_and_caches(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, _ = _make_client(tmp_path, monkeypatch)
+    en_line = "So today I'm putting that to the test by drinking coffee at the table."
+    de_line = "Heute trinke ich Kaffee am Tisch."
+    vi_line = "Hôm nay tôi uống cà phê ở bàn."
+
+    payload_explicit = {
+        "cues": [
+            {
+                "index": 0,
+                "start_ms": 0,
+                "end_ms": 3000,
+                "text_de": "",
+                "text_en": en_line,
+                "source_lang": "en",
+            }
+        ]
+    }
+    payload_auto_in_de = {
+        "cues": [
+            {
+                "index": 0,
+                "start_ms": 0,
+                "end_ms": 3000,
+                "text_de": en_line,
+                "source_lang": "auto",
+            }
+        ]
+    }
+
+    with client:
+        monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+        with patch.object(
+            GeminiClient,
+            "translate_to_trilingual_batch",
+            return_value={en_line: {"de": de_line, "en": en_line, "vi": vi_line}},
+        ) as mock_batch:
+            r1 = client.post("/api/subtitles/enrich", json=payload_explicit)
+
+        assert r1.status_code == 200
+        assert mock_batch.call_count == 1
+        c1 = r1.json()["cues"][0]
+        assert c1["translation_source"] == "gemini"
+        assert c1["text_de"] == de_line
+        assert c1["text_en"] == en_line
+        assert c1["text_vi"] == vi_line
+        tokens_by_text = {t["text"]: t for t in c1["tokens"]}
+        assert tokens_by_text["Kaffee"]["is_noun"] is True
+        assert tokens_by_text["Kaffee"]["article"] == "der"
+        assert tokens_by_text["Tisch"]["is_noun"] is True
+        assert tokens_by_text["Tisch"]["article"] == "der"
+
+        # 2nd call with auto-detected English inside text_de hits SQLite cache
+        spy = MagicMock()
+        with patch.object(GeminiClient, "translate_to_trilingual_batch", spy):
+            r2 = client.post("/api/subtitles/enrich", json=payload_auto_in_de)
+
+        assert r2.status_code == 200
+        assert spy.call_count == 0
+        c2 = r2.json()["cues"][0]
+        assert c2["translation_source"] == "cache"
+        assert c2["text_de"] == de_line
+        assert c2["text_en"] == en_line
+        assert c2["text_vi"] == vi_line
+        assert any(t["text"] == "Kaffee" and t["is_noun"] for t in c2["tokens"])
+
+
+def test_enrich_subtitles_english_cue_offline_returns_needs_gemini(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, db_path = _make_client(tmp_path, monkeypatch)
+    en_line = "So today I'm putting that to the test by taking Japan's most popular foods"
+    with client:
+        resp = client.post(
+            "/api/subtitles/enrich",
+            json={
+                "cues": [
+                    {
+                        "index": 0,
+                        "start_ms": 0,
+                        "end_ms": 3000,
+                        "text_de": en_line,
+                        "source_lang": "auto",
+                    }
+                ]
+            },
+        )
+    assert resp.status_code == 200
+    cue = resp.json()["cues"][0]
+    assert cue["translation_source"] == "needs_gemini"
+    assert cue["text_de"] == ""
+    assert cue["text_en"] == en_line
+    assert cue["text_vi"] == ""
+    assert cue["tokens"] == []
+
+    with get_connection(db_path) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM subtitle_cache").fetchone()[0]
+        assert count == 0

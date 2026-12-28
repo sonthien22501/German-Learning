@@ -4,7 +4,7 @@
 - **Local Brain (`backend/`)**: Python 3.13 + FastAPI + SQLite (`deutsch_companion.db`), managed via `uv`, port `127.0.0.1:8765`. Serves REST API + built frontend static bundle (`frontend/dist`) when present. Hybrid AI: local German `[der/die/das]` tagger + local Whisper/phonetic scorer + native macOS `say -v Anna` TTS (`ffmpeg` → WAV) + optional Gemini API (`GEMINI_API_KEY`) for dynamic exercise variants & DE/EN/VI explanations.
 - **Study & Exam Web UI (`frontend/`)**: Vite + React 19 + TypeScript + Tailwind CSS v4 (Surface Mode: **Operate**). Supports full studio view (Practice, Roadmap, Exam, Speaking, Textbooks + Grammar/Vocab Resources, Tips & Notes Knowledge Hub) + compact popup view (`/?mode=popup`) with live random tip spotlight.
 - **macOS Game-Aware Daemon (`macos-daemon/`)**: Native Swift 6 (`swift build -c release`), `NSStatusItem` menu-bar word ticker, fullscreen/game detector (`NSWorkspace` + `CGWindowListCopyWindowInfo`), click-through corner HUD pill, `WKWebView` popup window, and `launchd` (`KeepAlive: true`) auto-relaunch.
-- **Brave YouTube Extension (`extension/`)**: Manifest V3 TypeScript + Vite extension (`extension/dist/` loadable unpacked in `brave://extensions`). Overlays 3-language DE/VI/EN parallel subtitles inside `#movie_player` Shadow DOM with `[der/die/das]` noun badges, grammar highlights, click-to-inspect word popover, Anna TTS, and 1-click Save to Study Deck.
+- **Brave YouTube Extension (`extension/`)**: Manifest V3 TypeScript + Vite extension (`extension/dist/` loadable unpacked in `brave://extensions`). Renders 3-language DE/VI/EN parallel subtitles in an external Shadow DOM dock (**Below video** default, **Side panel**, or **On video** overlay with auto-fallback in Fullscreen/Shorts, Dark/Light YouTube theme sync, `[der/die/das]` noun badges, grammar highlights, inline click-to-inspect word drawer, Anna TTS, and 1-click Save to Study Deck).
 - **PDF Textbook Ingestor (`backend/app/services/pdf_ingestor.py`, `backend/app/cli_ingest.py`)**: Page-by-page zero-skip SQLite ledger (`textbook_sources`, `textbook_pages`, `textbook_extractions`) for `A1.1.pdf`–`B1.2.pdf` and `Grammatikaktiv.pdf` using PyMuPDF + native macOS Vision `de-DE` OCR / Tesseract fallback + optional Gemini Vision structured extraction.
 
 ## Exact Commands (Silent-On-Success Convention)
@@ -73,7 +73,7 @@ deutsch-companion/
 - `GET /api/stages` -> `[{code, title_de, title_en, title_vi, order_index, unlocked, mastered, concept_count, mastered_concepts, vocab_count}]`
 - `GET /api/stages/{code}/curriculum` -> `{stage, concepts: [...], vocab: [...]}`
 - `POST /api/annotate` `{text}` -> `{text, tokens: [{text, is_noun, lemma, article, plural, omitted_article, grammar_role, en, vi}]}`
-- `GET /api/exercises/next?stage=A1.1&mode=practice&types=...` -> `{exercise_id, question_hash, stage, concept_id, exercise_type, prompt_de, prompt_en, prompt_vi, annotated_tokens, options, expected_hint, grammar_rule: {title_de, title_en, title_vi, explanation_en, explanation_vi}}`
+- `GET /api/exercises/next?stage=A1.1&mode=practice&types=...&source=youtube&vocab_ids=...` -> `{exercise_id, question_hash, stage, concept_id, exercise_type, prompt_de, prompt_en, prompt_vi, annotated_tokens, options, expected_hint, grammar_rule: {title_de, title_en, title_vi, explanation_en, explanation_vi}}`
 - `POST /api/exercises/submit` `{exercise_id, question_hash, concept_id, vocab_id, answer}` -> `{correct, expected_answer, user_answer, explanation_en, explanation_vi, annotated_solution, next_review_days, variant_queued}`
 - `POST /api/exams/start` `{stage, mode}` (`revision|mock_exam|limit_test`) -> `{exam_id, stage, mode, pass_threshold, questions: [...]}`
 - `POST /api/exams/{exam_id}/submit` `{answers: [{question_id, answer}]}` -> `{exam_id, score_pct, passed, unlocked_next_stage, results: [...]}`
@@ -82,7 +82,11 @@ deutsch-companion/
 - `GET /api/daemon/ticker` -> `{vocab_id, article, lemma, plural, en, vi, stage, example_de, example_en, example_vi, tip?}`
 - `POST /api/daemon/snooze` `{minutes, words_completed}` -> `{snoozed_until, accepted, required_words}`
 - `GET /api/stats` -> `{today_completed, total_completed, mastered_concepts, total_concepts, active_stage, weak_concepts: [...]}`
-- `POST /api/subtitles/enrich` `{video_id?, cues: [{index, start_ms, end_ms, text_de, text_en?, text_vi?}], include_translations?}` (max 100 cues) -> `{video_id, gemini_enabled, cues: [{..., translation_source, tokens: [...]}]}`
+- `POST /api/subtitles/enrich` `{video_id?, video_title?, cues: [{index, start_ms, end_ms, text_de, text_en?, text_vi?, source_lang?}], include_translations?}` (max 100 cues; supports DE/EN/VI/auto -> German immersion + passive immersion vocab mining) -> `{video_id, gemini_enabled, cues: [{..., translation_source, tokens: [...]}]}`
+- `POST /api/lookup` `{word, sentence_de?, sentence_en?, sentence_vi?}` -> `{word, lemma, pos, article, plural, en, vi, note_en, note_vi, source}` (SQLite-cached any-word contextual dictionary)
+- `GET /api/immersion/digest?limit=30&video_id=` -> `{total_videos, total_mined_words, saved_count, videos: [...], words: [...]}`
+- `POST /api/immersion/promote` `{words?, top_n?: 10, stage_code?}` -> `{promoted_count, already_saved_count, vocab_ids, items}`
+- `POST /api/vocab/expand` `{stage_code, topic?, count?: 15}` -> `{stage_code, topic, gemini_enabled, added_count, skipped_duplicates, total_stage_vocab, items}`
 - `POST /api/vocab/save` `{lemma, article, plural?, en, vi, stage_code?, example_de?, example_en?, example_vi?}` -> `{vocab_id, already_saved, stage_code, lemma, article, plural, en, vi, example_de, example_en, example_vi}`
 - `GET /api/textbooks` -> `{books_dir, total_books, total_pages, completed_pages, coverage_pct, books: [...], totals: {...}}`
 - `POST /api/textbooks/scan` -> registers `*.pdf` under `DEUTSCH_BOOKS_DIR` (default `German/`) with contiguous `1..total_pages` pending rows

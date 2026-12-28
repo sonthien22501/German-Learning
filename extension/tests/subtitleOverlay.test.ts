@@ -261,7 +261,7 @@ describe("SubtitleOverlay", () => {
 
     const listenBtn = root.querySelector(".dc-btn-speak") as HTMLButtonElement;
     listenBtn.click();
-    expect(onSpeak).toHaveBeenCalledWith("das Buch");
+    expect(onSpeak).toHaveBeenCalledWith("das Buch", 1.0);
 
     const saveBtn = root.querySelector(".dc-btn-save") as HTMLButtonElement;
     saveBtn.click();
@@ -296,5 +296,505 @@ describe("SubtitleOverlay", () => {
 
     overlay.setOffline(false);
     expect(host.shadowRoot!.querySelector(".dc-offline-pill")).toBeNull();
+  });
+
+  it("renders docked below/side mode with waiting hint, stale cue, inline inspector, and header controls", () => {
+    const onChangePlacement = vi.fn();
+    const onToggleAllArticles = vi.fn();
+    const onReplayCue = vi.fn();
+
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+      onChangePlacement,
+      onToggleAllArticles,
+      onReplayCue,
+    });
+
+    const dockParent = document.createElement("div");
+    const existingTitle = document.createElement("h1");
+    existingTitle.textContent = "Video Title";
+    dockParent.appendChild(existingTitle);
+    document.body.appendChild(dockParent);
+
+    overlay.remount(dockParent, "below", "prepend");
+    const host = dockParent.firstElementChild as HTMLElement;
+    expect(host.getAttribute("data-mode")).toBe("below");
+    expect(dockParent.lastElementChild).toBe(existingTitle);
+
+    const root = host.shadowRoot!;
+    expect(root.querySelector(".dc-empty-hint")?.textContent).toContain(
+      "Waiting for German captions",
+    );
+
+    // Header controls: placement segmented group, articles toggle, replay
+    const segGroup = root.querySelector(
+      '[role="group"][aria-label="Subtitle placement"]',
+    );
+    expect(segGroup).not.toBeNull();
+    const belowBtn = root.querySelector(
+      '[data-placement="below"]',
+    ) as HTMLButtonElement;
+    const sideBtn = root.querySelector(
+      '[data-placement="side"]',
+    ) as HTMLButtonElement;
+    expect(belowBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sideBtn.getAttribute("aria-pressed")).toBe("false");
+    sideBtn.click();
+    expect(onChangePlacement).toHaveBeenCalledWith("side");
+
+    const articlesBtn = root.querySelector(
+      ".dc-btn-articles",
+    ) as HTMLButtonElement;
+    articlesBtn.click();
+    expect(onToggleAllArticles).toHaveBeenCalledTimes(1);
+
+    const replayBtn = root.querySelector(".dc-btn-replay") as HTMLButtonElement;
+    replayBtn.click();
+    expect(onReplayCue).toHaveBeenCalledTimes(1);
+
+    // Render cue, then gap (null) -> keeps stale dimmed cue
+    overlay.renderCue(makeCue());
+    expect(root.querySelector(".dc-empty-hint")).toBeNull();
+    expect(root.querySelector(".dc-cue-stale")).toBeNull();
+
+    overlay.renderCue(null);
+    const stale = root.querySelector(".dc-cue-stale");
+    expect(stale).not.toBeNull();
+    expect(stale?.textContent).toContain("Buch");
+
+    // Clicking noun inside stale cue opens inline inspector INSIDE .dc-card
+    const nounBtn = stale!.querySelector(
+      "button.dc-token-noun",
+    ) as HTMLButtonElement;
+    nounBtn.click();
+    const card = root.querySelector(".dc-card")!;
+    const popover = card.querySelector(".dc-popover");
+    expect(popover).not.toBeNull();
+
+    // Remounting preserves open inspector state without losing popover
+    const sideParent = document.createElement("div");
+    document.body.appendChild(sideParent);
+    overlay.remount(sideParent, "side", "prepend");
+    expect(host.parentElement).toBe(sideParent);
+    expect(host.getAttribute("data-mode")).toBe("side");
+    expect(root.querySelector(".dc-card .dc-popover")).not.toBeNull();
+
+    // Theme switching
+    overlay.setTheme("light");
+    expect(host.getAttribute("data-theme")).toBe("light");
+    overlay.setTheme("dark");
+    expect(host.getAttribute("data-theme")).toBe("dark");
+
+    // Offline pill lives inline inside dock header in docked mode
+    overlay.setOffline(true);
+    expect(
+      root.querySelector(".dc-dock-header .dc-offline-pill"),
+    ).not.toBeNull();
+
+    // Clearing history removes stale cue and restores waiting hint
+    overlay.closeInspector();
+    overlay.clearHistory();
+    expect(root.querySelector(".dc-cue-stale")).toBeNull();
+    expect(root.querySelector(".dc-empty-hint")?.textContent).toContain(
+      "Waiting for German captions",
+    );
+
+    overlay.destroy();
+  });
+
+  it("remounts into overlay mode cleanly keeping floating popover outside card", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+
+    overlay.remount(parent, "below", "prepend");
+    overlay.renderCue(makeCue());
+    (root.querySelector("button.dc-token-noun") as HTMLButtonElement).click();
+    expect(root.querySelector(".dc-card .dc-popover")).not.toBeNull();
+
+    overlay.remount(parent, "overlay", "append");
+    expect(host.getAttribute("data-mode")).toBe("overlay");
+    expect(root.querySelector(".dc-card .dc-popover")).toBeNull();
+    expect(root.querySelector(".dc-stage > .dc-popover")).not.toBeNull();
+
+    // Overlay mode hides card between cues
+    overlay.renderCue(null);
+    expect(root.querySelector(".dc-card")).toBeNull();
+
+    overlay.destroy();
+  });
+
+  it("shows Gemini API key hint when translation_source is needs_gemini and text_de is empty", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "",
+        text_en: "So today I'm testing Japan's food",
+        text_vi: "",
+        translation_source: "needs_gemini",
+        tokens: [],
+      }),
+    );
+
+    const cardText = root.querySelector(".dc-card")?.textContent ?? "";
+    expect(cardText).toContain(
+      "German translation needs Gemini API key enabled in Local Brain",
+    );
+    expect(root.querySelector(".dc-line-de")).toBeNull();
+    expect(root.querySelector(".dc-line-en")?.textContent).toBe(
+      "So today I'm testing Japan's food",
+    );
+
+    overlay.destroy();
+  });
+
+  it("uses explicit px font sizes with zero rem units and supports xl + A−/A+ step buttons", () => {
+    const onStepFontSize = vi.fn();
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+      onStepFontSize,
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+    const css = root.querySelector("style")?.textContent ?? "";
+
+    expect(css).not.toMatch(/\drem\b/);
+    expect(css).toContain("--dc-font-de: 22px;");
+    expect(css).toContain("--dc-font-de: 30px;");
+    expect(css).toContain(':host([data-size="xl"])');
+
+    overlay.remount(parent, "side", "prepend");
+    const decBtn = root.querySelector(
+      ".dc-btn-font-dec",
+    ) as HTMLButtonElement | null;
+    const incBtn = root.querySelector(
+      ".dc-btn-font-inc",
+    ) as HTMLButtonElement | null;
+    expect(decBtn).not.toBeNull();
+    expect(incBtn).not.toBeNull();
+    expect(decBtn!.getAttribute("aria-label")).toBe("Decrease subtitle size");
+    expect(incBtn!.getAttribute("aria-label")).toBe("Increase subtitle size");
+    expect(decBtn!.disabled).toBe(false);
+    expect(incBtn!.disabled).toBe(false);
+
+    decBtn!.click();
+    expect(onStepFontSize).toHaveBeenLastCalledWith(-1);
+    incBtn!.click();
+    expect(onStepFontSize).toHaveBeenLastCalledWith(1);
+
+    overlay.updateSettings({ ...DEFAULT_SETTINGS, fontSize: "sm" });
+    expect(
+      (root.querySelector(".dc-btn-font-dec") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (root.querySelector(".dc-btn-font-inc") as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    overlay.updateSettings({ ...DEFAULT_SETTINGS, fontSize: "xl" });
+    expect(host.getAttribute("data-size")).toBe("xl");
+    expect(
+      (root.querySelector(".dc-btn-font-dec") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(
+      (root.querySelector(".dc-btn-font-inc") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    overlay.destroy();
+  });
+
+  it("makes non-noun words clickable, looks up meanings via onLookupWord, fires 1.0x and 0.75x TTS, and keeps punctuation static", async () => {
+    const onSpeak = vi.fn().mockResolvedValue(undefined);
+    const onSaveVocab = vi.fn().mockResolvedValue({ already_saved: false });
+    const onLookupWord = vi.fn().mockResolvedValue({
+      word: "müde",
+      lemma: "müde",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "tired",
+      vi: "mệt mỏi",
+      note_en: "Used after sein.",
+      note_vi: "Dùng sau sein.",
+      source: "gemini",
+    });
+
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak,
+      onSaveVocab,
+      onLookupWord,
+      onToggleEnabled: vi.fn(),
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "Ich bin müde.",
+        tokens: [
+          {
+            text: "müde",
+            is_noun: false,
+            lemma: "müde",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+          {
+            text: ".",
+            is_noun: false,
+            lemma: null,
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+        ],
+      }),
+    );
+
+    const wordBtn = root.querySelector(
+      "button.dc-token-word",
+    ) as HTMLButtonElement | null;
+    expect(wordBtn).not.toBeNull();
+    expect(wordBtn!.textContent).toBe("müde");
+    expect(root.querySelectorAll("button.dc-token-word")).toHaveLength(1);
+
+    wordBtn!.click();
+    expect(root.querySelector(".dc-popover-meanings")?.textContent).toContain(
+      "Looking up meaning...",
+    );
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onLookupWord).toHaveBeenCalledTimes(1);
+    const popText = root.querySelector(".dc-popover")?.textContent ?? "";
+    expect(popText).toContain("adjective");
+    expect(popText).toContain("tired");
+    expect(popText).toContain("mệt mỏi");
+    expect(popText).toContain("Used after sein.");
+
+    (root.querySelector(".dc-btn-speak") as HTMLButtonElement).click();
+    expect(onSpeak).toHaveBeenLastCalledWith("müde", 1.0);
+
+    (root.querySelector(".dc-btn-speak-slow") as HTMLButtonElement).click();
+    expect(onSpeak).toHaveBeenLastCalledWith("müde", 0.75);
+
+    (root.querySelector(".dc-btn-save") as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(onSaveVocab).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lemma: "müde",
+        en: "tired",
+        vi: "mệt mỏi",
+      }),
+      expect.anything(),
+    );
+
+    overlay.destroy();
+  });
+
+  it("ignores stale async onLookupWord response after switching to another word", async () => {
+    let resolveFirst!: (val: unknown) => void;
+    let resolveSecond!: (val: unknown) => void;
+    const onLookupWord = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onLookupWord: onLookupWord as never,
+      onToggleEnabled: vi.fn(),
+    });
+    const root = (parent.firstElementChild as HTMLElement).shadowRoot!;
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "schnell müde",
+        tokens: [
+          {
+            text: "schnell",
+            is_noun: false,
+            lemma: "schnell",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+          {
+            text: "müde",
+            is_noun: false,
+            lemma: "müde",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+        ],
+      }),
+    );
+
+    const buttons = root.querySelectorAll("button.dc-token-word");
+    (buttons[0] as HTMLButtonElement).click();
+    (buttons[1] as HTMLButtonElement).click();
+
+    resolveSecond({
+      word: "müde",
+      lemma: "müde",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "tired",
+      vi: "mệt mỏi",
+      note_en: "",
+      note_vi: "",
+      source: "gemini",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    resolveFirst({
+      word: "schnell",
+      lemma: "schnell",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "STALE_FAST",
+      vi: "STALE_NHANH",
+      note_en: "",
+      note_vi: "",
+      source: "gemini",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const popText = root.querySelector(".dc-popover")?.textContent ?? "";
+    expect(popText).toContain("tired");
+    expect(popText).not.toContain("STALE_FAST");
+
+    overlay.destroy();
+  });
+
+  it("locks docked cue-body heights with CSS variables and adds dc-token-punct to punctuation tokens", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const root = (parent.firstElementChild as HTMLElement).shadowRoot!;
+    const css = root.querySelector("style")?.textContent ?? "";
+
+    expect(css).toContain("--dc-cue-height-below: 144px;");
+    expect(css).toContain("--dc-cue-height-side: 220px;");
+    expect(css).toContain("--dc-cue-height-below: 120px;");
+    expect(css).toContain("--dc-cue-height-side: 185px;");
+    expect(css).toContain("--dc-cue-height-below: 172px;");
+    expect(css).toContain("--dc-cue-height-side: 260px;");
+    expect(css).toContain("--dc-cue-height-below: 200px;");
+    expect(css).toContain("--dc-cue-height-side: 300px;");
+    expect(css).toContain("height: var(--dc-cue-height-below);");
+    expect(css).toContain("max-height: var(--dc-cue-height-below);");
+    expect(css).toContain("height: var(--dc-cue-height-side);");
+    expect(css).toContain("max-height: var(--dc-cue-height-side);");
+    expect(css).toContain("overflow-y: auto;");
+    expect(css).toContain("justify-content: flex-start;");
+    expect(css).toContain(".dc-token-punct");
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "ganz egal ,",
+        tokens: [
+          {
+            text: "ganz",
+            is_noun: false,
+            lemma: "ganz",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+          {
+            text: "egal",
+            is_noun: false,
+            lemma: "egal",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+          {
+            text: ",",
+            is_noun: false,
+            lemma: null,
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+        ],
+      }),
+    );
+
+    const punct = root.querySelector(".dc-token-punct");
+    expect(punct).not.toBeNull();
+    expect(punct?.textContent).toBe(",");
+
+    overlay.destroy();
   });
 });

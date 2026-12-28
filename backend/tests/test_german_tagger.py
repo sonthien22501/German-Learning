@@ -97,3 +97,21 @@ def test_punctuation_and_pronouns_not_falsely_tagged_as_nouns() -> None:
     assert fenster["is_noun"] is True
     assert fenster["article"] == "das"
     assert fenster["omitted_article"] is False
+
+
+def test_blank_placeholder_preserved_as_plain_non_noun_token() -> None:
+    res = annotate_german_text("Ich trinke ___ Kaffee.")
+    texts = [t["text"] for t in res["tokens"]]
+    assert "___" in texts
+    blank_idx = texts.index("___")
+    assert texts[blank_idx + 1] == "Kaffee"
+
+    blank = res["tokens"][blank_idx]
+    assert blank["is_noun"] is False
+    assert blank["article"] is None
+    assert blank["grammar_role"] is None
+
+    kaffee = res["tokens"][blank_idx + 1]
+    assert kaffee["is_noun"] is True
+    assert kaffee["article"] == "der"
+    assert kaffee["omitted_article"] is True

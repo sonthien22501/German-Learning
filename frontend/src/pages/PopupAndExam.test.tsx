@@ -222,6 +222,8 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Start limit test" }));
     await screen.findByText("Door article");
+    expect(screen.queryByText("[die]")).not.toBeInTheDocument();
+    expect(screen.getByText("Tür").closest("button")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "die" }));
     fireEvent.click(screen.getByRole("button", { name: "Submit exam" }));
@@ -230,14 +232,94 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
     expect(screen.getByText(/Stage A1.2 unlocked/i)).toBeInTheDocument();
   });
 
-  it("lists all 8 stages A1.1 through B2.2 with EN/VI titles and triggers Practice and Limit Test", async () => {
+  it("hides German answer before submission on trilingual_translate and sentence_order exam questions", async () => {
+    const startRes: ExamStartResponse = {
+      exam_id: "exam_nospoiler",
+      stage: "A1.1",
+      mode: "mock_exam",
+      pass_threshold: 70,
+      questions: [
+        {
+          question_id: "q_tr",
+          question_hash: "h_tr",
+          stage: "A1.1",
+          concept_id: "a11_articles",
+          exercise_type: "trilingual_translate",
+          prompt_de: "Ich habe keinen Schlüssel.",
+          prompt_en: "Translate: I have no key.",
+          prompt_vi: "Dịch: Tôi không có chìa khóa.",
+          annotated_tokens: [
+            {
+              text: "Schlüssel",
+              is_noun: true,
+              lemma: "Schlüssel",
+              article: "der",
+              plural: "die Schlüssel",
+              omitted_article: true,
+              grammar_role: "noun",
+              en: "key",
+              vi: "chìa khóa",
+            },
+          ],
+          options: [],
+          expected_hint: "Ich habe keinen Schlüssel.",
+        },
+        {
+          question_id: "q_ord",
+          question_hash: "h_ord",
+          stage: "A1.1",
+          concept_id: "a11_order",
+          exercise_type: "sentence_order",
+          prompt_de: "Heute trinke ich Kaffee.",
+          prompt_en: "Order: Today I drink coffee.",
+          prompt_vi: "Sắp xếp: Hôm nay tôi uống cà phê.",
+          annotated_tokens: [
+            {
+              text: "Kaffee",
+              is_noun: true,
+              lemma: "Kaffee",
+              article: "der",
+              plural: "die Kaffees",
+              omitted_article: true,
+              grammar_role: "noun",
+              en: "coffee",
+              vi: "cà phê",
+            },
+          ],
+          options: ["Kaffee.", "ich", "Heute", "trinke"],
+          expected_hint: "Heute trinke ich Kaffee.",
+        },
+      ],
+    };
+    vi.mocked(client.startExam).mockResolvedValueOnce(startRes);
+
+    render(
+      <ExamCenter
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        initialMode="mock_exam"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Start mock exam" }));
+    expect(
+      await screen.findByText("Translate: I have no key."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Schlüssel")).not.toBeInTheDocument();
+    expect(screen.queryByText("Kaffee")).not.toBeInTheDocument();
+    expect(screen.queryByText("[der]")).not.toBeInTheDocument();
+  });
+
+  it("lists all 8 stages A1.1 through B2.2 with EN/VI titles and triggers Learn, Practice, and Limit Test", async () => {
     vi.mocked(client.getStages).mockResolvedValueOnce(STAGES_LIST);
+    const onLearn = vi.fn();
     const onPractice = vi.fn();
     const onLimitTest = vi.fn();
 
     render(
       <Roadmap
         activeStage="A1.1"
+        onLearnStage={onLearn}
         onPracticeStage={onPractice}
         onLimitTestStage={onLimitTest}
       />,
@@ -257,6 +339,9 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
       expect(screen.getByText(`Stage ${code} English`)).toBeInTheDocument();
       expect(screen.getByText(`Cấp độ ${code} Tiếng Việt`)).toBeInTheDocument();
     }
+
+    fireEvent.click(screen.getByRole("button", { name: "Learn A1.1" }));
+    expect(onLearn).toHaveBeenCalledWith("A1.1");
 
     fireEvent.click(screen.getByRole("button", { name: "Practice A1.1" }));
     expect(onPractice).toHaveBeenCalledWith("A1.1");

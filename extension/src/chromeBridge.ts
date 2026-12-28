@@ -1,11 +1,24 @@
 import {
   DEFAULT_SETTINGS,
+  isOverlayFontSize,
+  isSubtitlePlacement,
   type BackgroundRequest,
   type BackgroundResponse,
   type ExtensionSettings,
 } from "./types";
 
 export const STORAGE_KEY = "dc_settings";
+
+function mergeSettings(
+  saved: Partial<ExtensionSettings> | undefined,
+): ExtensionSettings {
+  const merged = { ...DEFAULT_SETTINGS, ...(saved ?? {}) };
+  merged.placement = isSubtitlePlacement(saved?.placement)
+    ? saved.placement
+    : "below";
+  merged.fontSize = isOverlayFontSize(saved?.fontSize) ? saved.fontSize : "md";
+  return merged;
+}
 
 export function sendRuntimeMessage(
   msg: BackgroundRequest,
@@ -32,7 +45,7 @@ export function loadChromeSettings(): Promise<ExtensionSettings> {
   return new Promise((resolve) => {
     chrome.storage.sync.get(STORAGE_KEY, (data) => {
       const saved = data[STORAGE_KEY] as Partial<ExtensionSettings> | undefined;
-      resolve({ ...DEFAULT_SETTINGS, ...(saved ?? {}) });
+      resolve(mergeSettings(saved));
     });
   });
 }
@@ -50,6 +63,6 @@ export function subscribeChromeSettings(
     if (areaName !== "sync" || !changes[STORAGE_KEY]) return;
     const updated = changes[STORAGE_KEY].newValue as
       Partial<ExtensionSettings> | undefined;
-    onChange({ ...DEFAULT_SETTINGS, ...(updated ?? {}) });
+    onChange(mergeSettings(updated));
   });
 }

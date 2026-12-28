@@ -354,12 +354,24 @@ export function ExamCenter({
                     </p>
                   </div>
 
-                  <div className="text-type-body font-medium">
-                    <GermanAnnotatedText
-                      tokens={q.annotated_tokens}
-                      showAllArticles={false}
-                    />
-                  </div>
+                  {!(
+                    !result &&
+                    (q.exercise_type === "trilingual_translate" ||
+                      q.exercise_type === "sentence_order")
+                  ) && (
+                    <div className="text-type-body font-medium">
+                      <GermanAnnotatedText
+                        tokens={q.annotated_tokens}
+                        showAllArticles={false}
+                        hideArticles={
+                          !result &&
+                          (q.exercise_type === "article_gender" ||
+                            q.exercise_type === "grammar_cloze")
+                        }
+                        sentenceDe={q.prompt_de}
+                      />
+                    </div>
+                  )}
 
                   {hasChoices ? (
                     <div
@@ -418,7 +430,7 @@ export function ExamCenter({
                             [q.question_id]: e.target.value,
                           }))
                         }
-                        placeholder={q.expected_hint || "Type your answer..."}
+                        placeholder="Type your answer..."
                         className="w-full rounded-md border px-3 py-2.5 text-type-body"
                         style={{
                           backgroundColor: "var(--surface)",

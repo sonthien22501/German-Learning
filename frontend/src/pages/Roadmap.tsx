@@ -5,6 +5,7 @@ import type { CurriculumResponse, StageSummary } from "../types";
 
 interface RoadmapProps {
   activeStage: string;
+  onLearnStage?: (stage: string) => void;
   onPracticeStage: (stage: string) => void;
   onLimitTestStage: (stage: string) => void;
   refreshKey?: number;
@@ -12,6 +13,7 @@ interface RoadmapProps {
 
 export function Roadmap({
   activeStage,
+  onLearnStage,
   onPracticeStage,
   onLimitTestStage,
   refreshKey = 0,
@@ -174,6 +176,16 @@ export function Roadmap({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {onLearnStage && (
+                    <button
+                      className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
+                      type="button"
+                      onClick={() => onLearnStage(stage.code)}
+                      aria-label={`Learn ${stage.code}`}
+                    >
+                      Learn
+                    </button>
+                  )}
                   <button
                     className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-semibold"
                     type="button"

@@ -11,16 +11,21 @@ import type {
   ExerciseSubmitResponse,
   ExerciseType,
   HealthResponse,
+  ImmersionDigestResponse,
+  ImmersionPromoteRequest,
+  ImmersionPromoteResponse,
   KnowledgeCategory,
   KnowledgeCreateRequest,
   KnowledgeItem,
   KnowledgeListResponse,
   KnowledgeUpdateRequest,
   LearningResource,
+  PracticeSource,
   ResourceCategory,
   ResourceCreateRequest,
   ResourceListResponse,
   ResourceUpdateRequest,
+  SaveVocabResponse,
   SnoozeResponse,
   SpeakingEvaluateRequest,
   SpeakingResult,
@@ -34,6 +39,8 @@ import type {
   TextbooksSummaryResponse,
   ThemeMode,
   TickerItem,
+  VocabExpandResponse,
+  WordLookupResponse,
 } from "../types";
 
 export class ApiError extends Error {
@@ -95,16 +102,107 @@ export function annotateText(text: string): Promise<AnnotateResponse> {
   });
 }
 
+export function lookupWord(payload: {
+  word: string;
+  sentence_de?: string;
+  sentence_en?: string;
+  sentence_vi?: string;
+}): Promise<WordLookupResponse> {
+  return requestJson<WordLookupResponse>("/lookup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      word: payload.word,
+      sentence_de: payload.sentence_de ?? "",
+      sentence_en: payload.sentence_en ?? "",
+      sentence_vi: payload.sentence_vi ?? "",
+    }),
+  });
+}
+
+export function saveVocabWord(payload: {
+  lemma: string;
+  article?: string;
+  plural?: string;
+  en?: string;
+  vi?: string;
+  example_de?: string;
+  example_en?: string;
+  example_vi?: string;
+}): Promise<SaveVocabResponse> {
+  return requestJson<SaveVocabResponse>("/vocab/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      lemma: payload.lemma,
+      article: payload.article ?? "",
+      plural: payload.plural ?? "",
+      en: payload.en ?? "",
+      vi: payload.vi ?? "",
+      example_de: payload.example_de ?? "",
+      example_en: payload.example_en ?? "",
+      example_vi: payload.example_vi ?? "",
+    }),
+  });
+}
+
 export function getNextExercise(
   stage = "A1.1",
   mode = "practice",
   types?: ExerciseType[],
+  source?: PracticeSource,
+  vocabIds?: string[],
 ): Promise<ExerciseResponse> {
   const params = new URLSearchParams({ stage, mode });
   if (types && types.length > 0) {
     params.set("types", types.join(","));
   }
+  if (source === "youtube") {
+    params.set("source", "youtube");
+  }
+  if (vocabIds && vocabIds.length > 0) {
+    params.set("vocab_ids", vocabIds.join(","));
+  }
   return requestJson<ExerciseResponse>(`/exercises/next?${params.toString()}`);
+}
+
+export function expandStageVocab(payload: {
+  stage_code: string;
+  topic?: string;
+  count?: number;
+}): Promise<VocabExpandResponse> {
+  return requestJson<VocabExpandResponse>("/vocab/expand", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      stage_code: payload.stage_code,
+      topic: payload.topic ?? "Everyday life",
+      count: payload.count ?? 15,
+    }),
+  });
+}
+
+export function getImmersionDigest(
+  limit = 30,
+  videoId?: string,
+): Promise<ImmersionDigestResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (videoId && videoId.trim()) {
+    params.set("video_id", videoId.trim());
+  }
+  return requestJson<ImmersionDigestResponse>(
+    `/immersion/digest?${params.toString()}`,
+  );
+}
+
+export function promoteImmersionWords(
+  payload: ImmersionPromoteRequest,
+): Promise<ImmersionPromoteResponse> {
+  return requestJson<ImmersionPromoteResponse>("/immersion/promote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export function submitExercise(

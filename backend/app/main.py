@@ -18,6 +18,11 @@ from app.nlp.german_tagger import annotate_german_text
 from app.services.exam_service import start_exam, submit_exam
 from app.services.exercise_engine import get_next_exercise, submit_exercise
 from app.services.gemini_client import GeminiClient
+from app.services.immersion_service import (
+    get_immersion_digest,
+    promote_immersion_words,
+    record_immersion_cues,
+)
 from app.services.knowledge_service import (
     create_knowledge_item,
     create_resource,
@@ -29,6 +34,7 @@ from app.services.knowledge_service import (
     update_knowledge_item,
     update_resource,
 )
+from app.services.lookup_service import lookup_word
 from app.services.pdf_ingestor import (
     VALID_PAGE_STATUSES,
     discover_and_register_books,
@@ -43,6 +49,7 @@ from app.services.pronunciation import (
     whisper_available,
 )
 from app.services.subtitle_service import enrich_subtitles, save_vocab_item
+from app.services.vocab_expand_service import expand_stage_vocab
 
 DEFAULT_DB_PATH = Path.home() / ".local" / "share" / "deutsch-companion" / "deutsch_companion.db"
 REQUIRED_SNOOZE_WORDS = 3
@@ -91,6 +98,13 @@ class AnnotateRequest(BaseModel):
     text: str
 
 
+class WordLookupRequest(BaseModel):
+    word: str
+    sentence_de: str = ""
+    sentence_en: str = ""
+    sentence_vi: str = ""
+
+
 class ExerciseSubmitRequest(BaseModel):
     exercise_id: str
     question_hash: str = ""
@@ -125,12 +139,20 @@ class SubtitleCueInput(BaseModel):
     text_de: str = ""
     text_en: str = ""
     text_vi: str = ""
+    source_lang: str = "auto"
 
 
 class SubtitleEnrichRequest(BaseModel):
     video_id: str | None = None
+    video_title: str | None = None
     include_translations: bool = True
     cues: list[SubtitleCueInput] = Field(..., max_length=100)
+
+
+class ImmersionPromoteRequest(BaseModel):
+    words: list[dict[str, str]] | None = None
+    top_n: int = Field(default=10, ge=1, le=50)
+    stage_code: str | None = None
 
 
 class SaveVocabRequest(BaseModel):
@@ -143,6 +165,12 @@ class SaveVocabRequest(BaseModel):
     example_en: str = ""
     example_vi: str = ""
     stage_code: str | None = None
+
+
+class VocabExpandRequest(BaseModel):
+    stage_code: str = "A1.1"
+    topic: str = "Everyday life"
+    count: int = Field(default=15, ge=1, le=20)
 
 
 class TextbookIngestRequest(BaseModel):
@@ -239,7 +267,8 @@ def api_stages() -> list[dict[str, Any]]:
                 (code,),
             ).fetchone()[0]
             vocab_count = conn.execute(
-                "SELECT COUNT(*) FROM vocab_items WHERE stage_code = ?", (code,)
+                "SELECT COUNT(*) FROM vocab_items WHERE stage_code = ? AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '')",
+                (code,),
             ).fetchone()[0]
             out.append(
                 {
@@ -274,7 +303,8 @@ def api_stage_curriculum(code: str) -> dict[str, Any]:
         vocab = [
             dict(v)
             for v in conn.execute(
-                "SELECT * FROM vocab_items WHERE stage_code = ? ORDER BY lemma", (code,)
+                "SELECT * FROM vocab_items WHERE stage_code = ? AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY lemma",
+                (code,),
             ).fetchall()
         ]
         stage_dict = dict(stage_row)
@@ -289,6 +319,23 @@ def api_annotate(payload: AnnotateRequest) -> dict[str, Any]:
         return annotate_german_text(payload.text, conn=conn)
 
 
+@app.post("/api/lookup")
+def api_lookup(payload: WordLookupRequest) -> dict[str, Any]:
+    gemini = GeminiClient()
+    with _open_db() as conn:
+        try:
+            return lookup_word(
+                conn,
+                word=payload.word,
+                sentence_de=payload.sentence_de,
+                sentence_en=payload.sentence_en,
+                sentence_vi=payload.sentence_vi,
+                gemini=gemini,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.post("/api/subtitles/enrich")
 def api_subtitles_enrich(payload: SubtitleEnrichRequest) -> dict[str, Any]:
     gemini = GeminiClient()
@@ -299,11 +346,36 @@ def api_subtitles_enrich(payload: SubtitleEnrichRequest) -> dict[str, Any]:
             gemini=gemini,
             include_translations=payload.include_translations,
         )
+        if payload.video_id:
+            record_immersion_cues(conn, payload.video_id, payload.video_title or "", result["cues"])
     return {
         "video_id": payload.video_id,
         "gemini_enabled": result["gemini_enabled"],
         "cues": result["cues"],
     }
+
+
+@app.get("/api/immersion/digest")
+def api_immersion_digest(
+    limit: int = Query(default=30, ge=1, le=200),
+    video_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return get_immersion_digest(conn, limit=limit, video_id=video_id or None)
+
+
+@app.post("/api/immersion/promote")
+def api_immersion_promote(payload: ImmersionPromoteRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return promote_immersion_words(
+                conn,
+                words=payload.words,
+                top_n=payload.top_n,
+                stage_code=payload.stage_code,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/vocab/save")
@@ -315,16 +387,45 @@ def api_vocab_save(payload: SaveVocabRequest) -> dict[str, Any]:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/vocab/expand")
+def api_vocab_expand(payload: VocabExpandRequest) -> dict[str, Any]:
+    gemini = GeminiClient()
+    with _open_db() as conn:
+        try:
+            return expand_stage_vocab(
+                conn,
+                stage_code=payload.stage_code,
+                topic=payload.topic,
+                count=payload.count,
+                gemini=gemini,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/exercises/next")
 def api_exercises_next(
     stage: str = Query(default="A1.1"),
     mode: str = Query(default="practice"),
     types: str | None = Query(default=None),
+    source: str | None = Query(default=None),
+    vocab_ids: str | None = Query(default=None),
 ) -> dict[str, Any]:
     type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
+    parsed_vocab_ids = (
+        [v.strip() for v in vocab_ids.split(",") if v.strip()][:30] if vocab_ids else None
+    )
     gemini = GeminiClient()
     with _open_db() as conn:
-        return get_next_exercise(conn, stage=stage, mode=mode, types=type_list, gemini=gemini)
+        return get_next_exercise(
+            conn,
+            stage=stage,
+            mode=mode,
+            types=type_list,
+            gemini=gemini,
+            source=source,
+            vocab_ids=parsed_vocab_ids,
+        )
 
 
 @app.post("/api/exercises/submit")
@@ -417,7 +518,7 @@ def api_tts(
 def api_daemon_ticker() -> dict[str, Any]:
     with _open_db() as conn:
         vocab_rows = conn.execute(
-            "SELECT * FROM vocab_items WHERE pos = 'noun' ORDER BY stage_code, lemma"
+            "SELECT * FROM vocab_items WHERE pos = 'noun' AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY stage_code, lemma"
         ).fetchall()
         if not vocab_rows:
             raise HTTPException(status_code=404, detail="No vocabulary items available")

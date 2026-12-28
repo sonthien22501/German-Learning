@@ -5,13 +5,14 @@ import {
 } from "../chromeBridge";
 import {
   DEFAULT_SETTINGS,
+  isOverlayFontSize,
+  isSubtitlePlacement,
   isValidLocalBackendUrl,
   normalizeBackendUrl,
   type BackgroundRequest,
   type BackgroundResponse,
   type ExtensionSettings,
   type HealthResponse,
-  type OverlayFontSize,
 } from "../types";
 
 export interface SettingsStorageAdapter {
@@ -68,6 +69,9 @@ export async function initPopup(
   const fontSelect = doc.getElementById(
     "select-fontSize",
   ) as HTMLSelectElement | null;
+  const placementSelect = doc.getElementById(
+    "select-placement",
+  ) as HTMLSelectElement | null;
 
   const syncStudioLink = () => {
     if (studioLink && isValidLocalBackendUrl(settings.backendUrl)) {
@@ -94,11 +98,26 @@ export async function initPopup(
   }
 
   if (fontSelect) {
-    fontSelect.value = settings.fontSize;
+    fontSelect.value = isOverlayFontSize(settings.fontSize)
+      ? settings.fontSize
+      : "md";
     fontSelect.addEventListener("change", () => {
       const value = fontSelect.value;
-      if (value === "sm" || value === "md" || value === "lg") {
-        settings = { ...settings, fontSize: value as OverlayFontSize };
+      if (isOverlayFontSize(value)) {
+        settings = { ...settings, fontSize: value };
+        void storage.save(settings);
+      }
+    });
+  }
+
+  if (placementSelect) {
+    placementSelect.value = isSubtitlePlacement(settings.placement)
+      ? settings.placement
+      : "below";
+    placementSelect.addEventListener("change", () => {
+      const value = placementSelect.value;
+      if (isSubtitlePlacement(value)) {
+        settings = { ...settings, placement: value };
         void storage.save(settings);
       }
     });

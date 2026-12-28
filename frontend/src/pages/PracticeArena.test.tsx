@@ -149,7 +149,7 @@ describe("PracticeArena and SpeakingLab", () => {
     vi.clearAllMocks();
   });
 
-  it("renders exercise with [die] badge, submits answer, shows DE/EN/VI feedback, and loads Next Exercise without caps", async () => {
+  it("masks articles and hides hint behind Show hint before submission, toggles Study this rule first, reveals solution after submission, and loads Next Exercise", async () => {
     vi.mocked(client.getNextExercise)
       .mockResolvedValueOnce(FIRST_EXERCISE)
       .mockResolvedValueOnce(SECOND_EXERCISE);
@@ -157,8 +157,42 @@ describe("PracticeArena and SpeakingLab", () => {
 
     render(<PracticeArena activeStage="A1.1" onStageChange={vi.fn()} />);
 
-    expect(await screen.findByText("[die]")).toBeInTheDocument();
+    expect(await screen.findByLabelText("blank")).toHaveTextContent("___");
+    expect(screen.queryByText("[die]")).not.toBeInTheDocument();
+    expect(screen.getByText("Tür").closest("button")).toBeNull();
     expect(screen.getByText(/Choose the definite article/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Articles:/i })).toBeDisabled();
+
+    // Hint is hidden until requested
+    expect(
+      screen.queryByText(/der \/ die \/ das \(die Türen\)/),
+    ).not.toBeInTheDocument();
+    const hintBtn = screen.getByRole("button", { name: "Show hint" });
+    expect(hintBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(hintBtn);
+    expect(
+      screen.getByText(/der \/ die \/ das \(die Türen\)/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide hint" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    // Collapsible grammar rule drawer
+    expect(
+      screen.queryByText("Every German noun has a grammatical gender."),
+    ).not.toBeInTheDocument();
+    const ruleBtn = screen.getByRole("button", {
+      name: "Study this rule first",
+    });
+    fireEvent.click(ruleBtn);
+    expect(ruleBtn).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByText("Every German noun has a grammatical gender."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Mọi danh từ tiếng Đức đều có giống ngữ pháp."),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "die" }));
     fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
@@ -169,6 +203,8 @@ describe("PracticeArena and SpeakingLab", () => {
     expect(
       screen.getByText("Tür là danh từ giống cái, dùng 'die'."),
     ).toBeInTheDocument();
+    // Revealed after submission
+    expect(screen.getAllByText("[die]").length).toBeGreaterThan(0);
 
     const nextBtn = screen.getByRole("button", { name: "Next exercise" });
     expect(nextBtn).toBeEnabled();
@@ -178,12 +214,76 @@ describe("PracticeArena and SpeakingLab", () => {
       await screen.findByText(/Translate into German/),
     ).toBeInTheDocument();
     expect(client.getNextExercise).toHaveBeenCalledTimes(2);
+    // Toggles reset on next exercise
+    expect(screen.getByRole("button", { name: "Show hint" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(
+      screen.getByRole("button", { name: "Study this rule first" }),
+    ).toHaveAttribute("aria-expanded", "false");
 
-    // Umlaut bar inserts directly into the text input
+    // Zero spoiler: German prompt_de / annotated_tokens hidden before submission on trilingual_translate
+    expect(screen.queryByText("Buch")).not.toBeInTheDocument();
+
+    // Input placeholder does not spoil expected_hint
     const input = screen.getByLabelText("Your German answer");
+    expect(input).toHaveAttribute("placeholder", "Type in German...");
     fireEvent.change(input, { target: { value: "Die T" } });
     fireEvent.click(screen.getByRole("button", { name: "ü" }));
     expect((input as HTMLInputElement).value).toBe("Die Tü");
+  });
+
+  it("hides German prompt before submission on sentence_order and trilingual_translate exercises", async () => {
+    vi.mocked(client.getNextExercise).mockResolvedValueOnce({
+      ...FIRST_EXERCISE,
+      exercise_id: "ex_order",
+      question_hash: "hash_order",
+      exercise_type: "sentence_order",
+      prompt_de: "Ich habe keinen Schlüssel.",
+      prompt_en: "Put the words in order: I have no key.",
+      prompt_vi: "Sắp xếp các từ: Tôi không có chìa khóa.",
+      options: ["Schlüssel.", "habe", "Ich", "keinen"],
+      expected_hint: "Ich habe keinen Schlüssel.",
+      annotated_tokens: [
+        {
+          text: "Ich",
+          is_noun: false,
+          lemma: "ich",
+          article: null,
+          plural: "",
+          omitted_article: false,
+          grammar_role: null,
+          en: "",
+          vi: "",
+        },
+        {
+          text: "Schlüssel",
+          is_noun: true,
+          lemma: "Schlüssel",
+          article: "der",
+          plural: "die Schlüssel",
+          omitted_article: true,
+          grammar_role: "noun",
+          en: "key",
+          vi: "chìa khóa",
+        },
+      ],
+    });
+
+    render(<PracticeArena activeStage="A1.1" onStageChange={vi.fn()} />);
+
+    expect(
+      await screen.findByText(/Put the words in order/),
+    ).toBeInTheDocument();
+    // Scrambled options are visible as buttons, NOT the full German answer box
+    expect(
+      screen.getByRole("button", { name: "Schlüssel." }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Schlüssel")).not.toBeInTheDocument();
+    expect(screen.queryByText("[der]")).not.toBeInTheDocument();
+    const input = screen.getByLabelText("Your German answer");
+    expect(input).toHaveAttribute("placeholder", "Type in German...");
   });
 
   it("evaluates pronunciation in SpeakingLab and shows score, highlighted word, and EN/VI tips", async () => {
@@ -225,5 +325,67 @@ describe("PracticeArena and SpeakingLab", () => {
     expect(
       screen.getByText("Chu tròn môi khi đọc âm 'ü'."),
     ).toBeInTheDocument();
+  });
+
+  it("passes source='youtube' to getNextExercise when YouTube focus is active", async () => {
+    vi.mocked(client.getNextExercise).mockResolvedValue(FIRST_EXERCISE);
+    const onPracticeSourceChange = vi.fn();
+
+    render(
+      <PracticeArena
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        practiceSource="stage"
+        onPracticeSourceChange={onPracticeSourceChange}
+      />,
+    );
+
+    await screen.findByLabelText("blank");
+    expect(client.getNextExercise).toHaveBeenCalledWith(
+      "A1.1",
+      "practice",
+      undefined,
+      "stage",
+    );
+
+    const focusSelect = screen.getByLabelText("Focus");
+    fireEvent.change(focusSelect, { target: { value: "youtube" } });
+    expect(onPracticeSourceChange).toHaveBeenCalledWith("youtube");
+  });
+
+  it("passes focusVocabIds to getNextExercise and renders focus banner with actions", async () => {
+    vi.mocked(client.getNextExercise).mockResolvedValue(FIRST_EXERCISE);
+    const onClearFocusVocab = vi.fn();
+    const onBackToLearn = vi.fn();
+
+    render(
+      <PracticeArena
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        focusVocabIds={["v_1", "v_2"]}
+        onClearFocusVocab={onClearFocusVocab}
+        onBackToLearn={onBackToLearn}
+      />,
+    );
+
+    await screen.findByLabelText("blank");
+    expect(client.getNextExercise).toHaveBeenCalledWith(
+      "A1.1",
+      "practice",
+      undefined,
+      "stage",
+      ["v_1", "v_2"],
+    );
+    expect(
+      screen.getByText(/Practicing your 2 learned words/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next word batch" }));
+    expect(onBackToLearn).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Practice all stage words" }),
+    );
+    expect(onClearFocusVocab).toHaveBeenCalledTimes(1);
   });
 });

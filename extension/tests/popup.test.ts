@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { loadChromeSettings } from "../src/chromeBridge";
 import { initPopup } from "../src/popup/popup";
 import { DEFAULT_SETTINGS, type ExtensionSettings } from "../src/types";
 
@@ -111,6 +112,48 @@ describe("popup UI", () => {
     expect(storage.save).toHaveBeenLastCalledWith(
       expect.objectContaining({ fontSize: "lg" }),
     );
+
+    fontSize.value = "xl";
+    fontSize.dispatchEvent(new Event("change"));
+    expect(storage.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fontSize: "xl" }),
+    );
+  });
+
+  it("initializes select-placement to below and persists side/overlay changes", async () => {
+    const storage = {
+      load: vi.fn().mockResolvedValue({ ...DEFAULT_SETTINGS }),
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    const sendMessage = vi.fn().mockResolvedValue({
+      ok: false,
+      offline: true,
+      error: "offline",
+    });
+
+    await initPopup(document, storage, sendMessage);
+
+    const placement = document.getElementById(
+      "select-placement",
+    ) as HTMLSelectElement;
+    expect(placement).not.toBeNull();
+    expect(placement.value).toBe("below");
+
+    placement.value = "side";
+    placement.dispatchEvent(new Event("change"));
+    expect(storage.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ placement: "side" }),
+    );
+
+    placement.value = "overlay";
+    placement.dispatchEvent(new Event("change"));
+    expect(storage.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ placement: "overlay" }),
+    );
+
+    expect(document.querySelector(".hint")?.textContent).toContain(
+      "Alt+P position",
+    );
   });
 
   it("rejects non-localhost backendUrl with inline error and does not save it", async () => {
@@ -144,5 +187,35 @@ describe("popup UI", () => {
     expect(storage.save).not.toHaveBeenCalled();
     expect(err?.hidden).toBe(false);
     expect(err?.textContent).toContain("localhost");
+  });
+
+  it("falls back to below placement and md fontSize when saved chrome settings omit or corrupt them", async () => {
+    const getMock = vi
+      .fn()
+      .mockImplementationOnce(
+        (_key: string, cb: (data: Record<string, unknown>) => void) =>
+          cb({ dc_settings: { enabled: true } }),
+      )
+      .mockImplementationOnce(
+        (_key: string, cb: (data: Record<string, unknown>) => void) =>
+          cb({
+            dc_settings: {
+              enabled: true,
+              placement: "bogus",
+              fontSize: "huge",
+            },
+          }),
+      );
+    vi.stubGlobal("chrome", { storage: { sync: { get: getMock } } });
+    try {
+      const missing = await loadChromeSettings();
+      expect(missing.placement).toBe("below");
+      expect(missing.fontSize).toBe("md");
+      const invalid = await loadChromeSettings();
+      expect(invalid.placement).toBe("below");
+      expect(invalid.fontSize).toBe("md");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

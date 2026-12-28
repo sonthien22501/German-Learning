@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, CheckCircle2, RotateCcw, XCircle } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  Lightbulb,
+  RotateCcw,
+  XCircle,
+} from "lucide-react";
 import { getNextExercise, submitExercise } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
 import { RandomTipSpotlight } from "../components/RandomTipSpotlight";
@@ -9,6 +16,7 @@ import type {
   ExerciseResponse,
   ExerciseSubmitResponse,
   ExerciseType,
+  PracticeSource,
 } from "../types";
 
 const STAGES = [
@@ -34,6 +42,11 @@ const TYPE_OPTIONS: Array<{ value: "all" | ExerciseType; label: string }> = [
 interface PracticeArenaProps {
   activeStage: string;
   onStageChange: (stage: string) => void;
+  practiceSource?: PracticeSource;
+  onPracticeSourceChange?: (src: PracticeSource) => void;
+  focusVocabIds?: string[];
+  onClearFocusVocab?: () => void;
+  onBackToLearn?: () => void;
   onExerciseCompleted?: (correct: boolean) => void;
   onOpenHub?: () => void;
 }
@@ -63,9 +76,23 @@ function getArticleOptionClass(opt: string, selected: boolean): string {
 export function PracticeArena({
   activeStage,
   onStageChange,
+  practiceSource,
+  onPracticeSourceChange,
+  focusVocabIds,
+  onClearFocusVocab,
+  onBackToLearn,
   onExerciseCompleted,
   onOpenHub,
 }: PracticeArenaProps) {
+  const [internalSource, setInternalSource] = useState<PracticeSource>("stage");
+  const effectiveSource = practiceSource ?? internalSource;
+  const setSource = (next: PracticeSource) => {
+    if (onPracticeSourceChange) {
+      onPracticeSourceChange(next);
+    } else {
+      setInternalSource(next);
+    }
+  };
   const [selectedType, setSelectedType] = useState<"all" | ExerciseType>("all");
   const [showAllArticles, setShowAllArticles] = useState(true);
   const [exercise, setExercise] = useState<ExerciseResponse | null>(null);
@@ -74,25 +101,45 @@ export function PracticeArena({
   const [error, setError] = useState<string | null>(null);
   const [answer, setAnswer] = useState("");
   const [result, setResult] = useState<ExerciseSubmitResponse | null>(null);
+  const [showHint, setShowHint] = useState(false);
+  const [showRule, setShowRule] = useState(false);
   const [sessionCount, setSessionCount] = useState(0);
   const [sessionCorrect, setSessionCorrect] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const hasFocusVocab = Boolean(focusVocabIds && focusVocabIds.length > 0);
+  const focusVocabKey = hasFocusVocab ? focusVocabIds!.join(",") : "";
 
   const loadNext = useCallback(async () => {
     setLoading(true);
     setError(null);
     setResult(null);
     setAnswer("");
+    setShowHint(false);
+    setShowRule(false);
     try {
       const types = selectedType === "all" ? undefined : [selectedType];
-      const next = await getNextExercise(activeStage, "practice", types);
+      const next = focusVocabKey
+        ? await getNextExercise(
+            activeStage,
+            "practice",
+            types,
+            effectiveSource,
+            focusVocabKey.split(","),
+          )
+        : await getNextExercise(
+            activeStage,
+            "practice",
+            types,
+            effectiveSource,
+          );
       setExercise(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load exercise.");
     } finally {
       setLoading(false);
     }
-  }, [activeStage, selectedType]);
+  }, [activeStage, selectedType, effectiveSource, focusVocabKey]);
 
   useEffect(() => {
     void loadNext();
@@ -149,6 +196,18 @@ export function PracticeArena({
     exercise !== null &&
     exercise.exercise_type === "sentence_order" &&
     exercise.options.length > 0;
+
+  const maskArticles =
+    exercise !== null &&
+    !result &&
+    (exercise.exercise_type === "article_gender" ||
+      exercise.exercise_type === "grammar_cloze");
+
+  const hidePromptDe =
+    exercise !== null &&
+    !result &&
+    (exercise.exercise_type === "trilingual_translate" ||
+      exercise.exercise_type === "sentence_order");
 
   return (
     <div className="space-y-6">
@@ -213,13 +272,47 @@ export function PracticeArena({
             </select>
           </div>
 
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="focus-select"
+              className="text-type-sm font-medium"
+              style={{ color: "var(--muted)" }}
+            >
+              Focus
+            </label>
+            <select
+              id="focus-select"
+              value={effectiveSource}
+              onChange={(e) => setSource(e.target.value as PracticeSource)}
+              className="min-h-11 cursor-pointer rounded-md border px-3 text-type-sm font-medium"
+              style={{
+                backgroundColor: "var(--surface)",
+                borderColor: "var(--border-strong)",
+                color: "var(--text)",
+              }}
+            >
+              <option value="stage">Stage</option>
+              <option value="youtube">YouTube words</option>
+            </select>
+          </div>
+
           <button
-            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
             type="button"
             onClick={() => setShowAllArticles((v) => !v)}
             aria-pressed={showAllArticles}
+            disabled={maskArticles}
+            title={
+              maskArticles
+                ? "Articles are hidden until you check your answer"
+                : undefined
+            }
           >
-            {showAllArticles ? "Articles: All" : "Articles: Omitted"}
+            {maskArticles
+              ? "Articles: Hidden"
+              : showAllArticles
+                ? "Articles: All"
+                : "Articles: Omitted"}
           </button>
         </div>
 
@@ -230,6 +323,43 @@ export function PracticeArena({
           Session: {sessionCorrect}/{sessionCount} correct
         </p>
       </div>
+
+      {hasFocusVocab && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-l-2 px-4 py-3"
+          role="region"
+          aria-label="Focused vocabulary session"
+          style={{
+            backgroundColor: "var(--surface-subtle)",
+            borderLeftColor: "var(--accent)",
+          }}
+        >
+          <p className="text-type-sm m-0 font-medium tabular-nums">
+            Practicing your {focusVocabIds!.length} learned{" "}
+            {focusVocabIds!.length === 1 ? "word" : "words"}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {onBackToLearn && (
+              <button
+                type="button"
+                className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                onClick={onBackToLearn}
+              >
+                <span>Next word batch</span>
+              </button>
+            )}
+            {onClearFocusVocab && (
+              <button
+                type="button"
+                className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                onClick={onClearFocusVocab}
+              >
+                <span>Practice all stage words</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {error && (
         <p
@@ -255,13 +385,48 @@ export function PracticeArena({
           }}
         >
           <div className="space-y-2">
-            <h1 className="text-type-heading font-semibold">
-              {exercise.grammar_rule.title_de}
-            </h1>
-            <p className="text-type-body m-0">{exercise.prompt_en}</p>
-            <p className="text-type-sm m-0" style={{ color: "var(--muted)" }}>
-              {exercise.prompt_vi}
-            </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <h1 className="text-type-heading font-semibold">
+                  {exercise.grammar_rule.title_de}
+                </h1>
+                <p className="text-type-body m-0">{exercise.prompt_en}</p>
+                <p
+                  className="text-type-sm m-0"
+                  style={{ color: "var(--muted)" }}
+                >
+                  {exercise.prompt_vi}
+                </p>
+              </div>
+              <button
+                className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                type="button"
+                aria-expanded={showRule}
+                onClick={() => setShowRule((v) => !v)}
+              >
+                <BookOpen className="h-4 w-4" aria-hidden="true" />
+                <span>Study this rule first</span>
+              </button>
+            </div>
+            {showRule && (
+              <div
+                className="space-y-1.5 rounded-lg border-l-2 px-4 py-3"
+                style={{
+                  backgroundColor: "var(--surface-subtle)",
+                  borderLeftColor: "var(--accent)",
+                }}
+              >
+                <p className="text-type-body m-0">
+                  {exercise.grammar_rule.explanation_en}
+                </p>
+                <p
+                  className="text-type-sm m-0"
+                  style={{ color: "var(--muted)" }}
+                >
+                  {exercise.grammar_rule.explanation_vi}
+                </p>
+              </div>
+            )}
           </div>
 
           {exercise.exercise_type === "speaking_repeat" ? (
@@ -275,15 +440,19 @@ export function PracticeArena({
             />
           ) : (
             <>
-              <div
-                className="rounded-lg px-4 py-4 text-type-heading"
-                style={{ backgroundColor: "var(--surface-subtle)" }}
-              >
-                <GermanAnnotatedText
-                  tokens={exercise.annotated_tokens}
-                  showAllArticles={showAllArticles}
-                />
-              </div>
+              {!hidePromptDe && (
+                <div
+                  className="rounded-lg px-4 py-4 text-type-heading"
+                  style={{ backgroundColor: "var(--surface-subtle)" }}
+                >
+                  <GermanAnnotatedText
+                    tokens={exercise.annotated_tokens}
+                    showAllArticles={showAllArticles}
+                    hideArticles={maskArticles}
+                    sentenceDe={exercise.prompt_de}
+                  />
+                </div>
+              )}
 
               {isChoiceMode && (
                 <div
@@ -357,7 +526,7 @@ export function PracticeArena({
                         void handleSubmit();
                       }
                     }}
-                    placeholder={exercise.expected_hint || "Type in German..."}
+                    placeholder="Type in German..."
                     className="w-full rounded-md border px-3.5 py-2.5 text-type-body"
                     style={{
                       backgroundColor: "var(--surface)",
@@ -370,12 +539,25 @@ export function PracticeArena({
               )}
 
               {exercise.expected_hint && !result && (
-                <p
-                  className="text-type-sm m-0"
-                  style={{ color: "var(--muted)" }}
-                >
-                  Hint: {exercise.expected_hint}
-                </p>
+                <div className="space-y-2">
+                  <button
+                    className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                    type="button"
+                    aria-expanded={showHint}
+                    onClick={() => setShowHint((v) => !v)}
+                  >
+                    <Lightbulb className="h-4 w-4" aria-hidden="true" />
+                    <span>{showHint ? "Hide hint" : "Show hint"}</span>
+                  </button>
+                  {showHint && (
+                    <p
+                      className="text-type-sm m-0"
+                      style={{ color: "var(--muted)" }}
+                    >
+                      Hint: {exercise.expected_hint}
+                    </p>
+                  )}
+                </div>
               )}
 
               {result && (
