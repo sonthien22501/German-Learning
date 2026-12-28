@@ -722,4 +722,79 @@ describe("SubtitleOverlay", () => {
 
     overlay.destroy();
   });
+
+  it("locks docked cue-body heights with CSS variables and adds dc-token-punct to punctuation tokens", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const root = (parent.firstElementChild as HTMLElement).shadowRoot!;
+    const css = root.querySelector("style")?.textContent ?? "";
+
+    expect(css).toContain("--dc-cue-height-below: 144px;");
+    expect(css).toContain("--dc-cue-height-side: 220px;");
+    expect(css).toContain("--dc-cue-height-below: 120px;");
+    expect(css).toContain("--dc-cue-height-side: 185px;");
+    expect(css).toContain("--dc-cue-height-below: 172px;");
+    expect(css).toContain("--dc-cue-height-side: 260px;");
+    expect(css).toContain("--dc-cue-height-below: 200px;");
+    expect(css).toContain("--dc-cue-height-side: 300px;");
+    expect(css).toContain("height: var(--dc-cue-height-below);");
+    expect(css).toContain("max-height: var(--dc-cue-height-below);");
+    expect(css).toContain("height: var(--dc-cue-height-side);");
+    expect(css).toContain("max-height: var(--dc-cue-height-side);");
+    expect(css).toContain("overflow-y: auto;");
+    expect(css).toContain("justify-content: flex-start;");
+    expect(css).toContain(".dc-token-punct");
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "ganz egal ,",
+        tokens: [
+          {
+            text: "ganz",
+            is_noun: false,
+            lemma: "ganz",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+          {
+            text: "egal",
+            is_noun: false,
+            lemma: "egal",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+          {
+            text: ",",
+            is_noun: false,
+            lemma: null,
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+        ],
+      }),
+    );
+
+    const punct = root.querySelector(".dc-token-punct");
+    expect(punct).not.toBeNull();
+    expect(punct?.textContent).toBe(",");
+
+    overlay.destroy();
+  });
 });

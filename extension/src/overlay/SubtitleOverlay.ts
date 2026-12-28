@@ -28,6 +28,7 @@ export interface SubtitleOverlayCallbacks {
 }
 
 const WORD_TOKEN_RE = /[A-Za-zÄÖÜäöüß]/;
+const PUNCT_TOKEN_RE = /^[.,!?;:)\]]+$/;
 
 const PLACEMENT_OPTIONS: Array<{ value: SubtitlePlacement; label: string }> = [
   { value: "below", label: "Below" },
@@ -80,6 +81,8 @@ const OVERLAY_STYLES = `
   --dc-font-de: 22px;
   --dc-font-sub: 17px;
   --dc-font-sm: 14px;
+  --dc-cue-height-below: 144px;
+  --dc-cue-height-side: 220px;
   --dc-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   position: absolute;
@@ -151,18 +154,24 @@ const OVERLAY_STYLES = `
   --dc-font-de: 18px;
   --dc-font-sub: 15px;
   --dc-font-sm: 13px;
+  --dc-cue-height-below: 120px;
+  --dc-cue-height-side: 185px;
 }
 
 :host([data-size="lg"]) {
   --dc-font-de: 26px;
   --dc-font-sub: 20px;
   --dc-font-sm: 15px;
+  --dc-cue-height-below: 172px;
+  --dc-cue-height-side: 260px;
 }
 
 :host([data-size="xl"]) {
   --dc-font-de: 30px;
   --dc-font-sub: 22px;
   --dc-font-sm: 16px;
+  --dc-cue-height-below: 200px;
+  --dc-cue-height-side: 300px;
 }
 
 *, *::before, *::after {
@@ -316,14 +325,24 @@ const OVERLAY_STYLES = `
 }
 
 :host([data-mode="below"]) .dc-cue-body {
-  min-height: 96px;
-  justify-content: center;
+  height: var(--dc-cue-height-below);
+  min-height: var(--dc-cue-height-below);
+  max-height: var(--dc-cue-height-below);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  justify-content: flex-start;
+  gap: 6px;
   text-align: center;
 }
 
 :host([data-mode="side"]) .dc-cue-body {
-  min-height: 120px;
-  justify-content: center;
+  height: var(--dc-cue-height-side);
+  min-height: var(--dc-cue-height-side);
+  max-height: var(--dc-cue-height-side);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  justify-content: flex-start;
+  gap: 8px;
   text-align: left;
 }
 
@@ -377,6 +396,11 @@ const OVERLAY_STYLES = `
   border-radius: 5px;
   color: inherit;
   font: inherit;
+}
+
+.dc-token-punct {
+  margin-left: -4px;
+  padding: 0;
 }
 
 .dc-token-noun {
@@ -1159,6 +1183,9 @@ export class SubtitleOverlay {
       } else {
         const span = document.createElement("span");
         span.className = "dc-token";
+        if (PUNCT_TOKEN_RE.test(token.text)) {
+          span.classList.add("dc-token-punct");
+        }
         if (this.settings.showGrammarHighlights) {
           const rCls = roleToClass(token.grammar_role);
           if (rCls) span.classList.add(rCls);
