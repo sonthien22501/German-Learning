@@ -15,6 +15,12 @@ import type {
   SpeakingResult,
   StageSummary,
   StatsResponse,
+  TextbookIngestRequest,
+  TextbookIngestResponse,
+  TextbookLedgerResponse,
+  TextbookPageDetail,
+  TextbookPageStatus,
+  TextbooksSummaryResponse,
   ThemeMode,
   TickerItem,
 } from "../types";
@@ -172,6 +178,63 @@ export function requestSnooze(
 
 export function getStats(): Promise<StatsResponse> {
   return requestJson<StatsResponse>("/stats");
+}
+
+export function getTextbooks(): Promise<TextbooksSummaryResponse> {
+  return requestJson<TextbooksSummaryResponse>("/textbooks");
+}
+
+export function scanTextbooks(): Promise<TextbooksSummaryResponse> {
+  return requestJson<TextbooksSummaryResponse>("/textbooks/scan", {
+    method: "POST",
+  });
+}
+
+export function getTextbookLedger(
+  bookId: string,
+  params?: {
+    status?: TextbookPageStatus | "";
+    offset?: number;
+    limit?: number;
+  },
+): Promise<TextbookLedgerResponse> {
+  const query = new URLSearchParams();
+  if (params?.status) {
+    query.set("status", params.status);
+  }
+  if (typeof params?.offset === "number") {
+    query.set("offset", String(params.offset));
+  }
+  if (typeof params?.limit === "number") {
+    query.set("limit", String(params.limit));
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return requestJson<TextbookLedgerResponse>(
+    `/textbooks/${encodeURIComponent(bookId)}/ledger${suffix}`,
+  );
+}
+
+export function getTextbookPageDetail(
+  bookId: string,
+  pageNumber: number,
+): Promise<TextbookPageDetail> {
+  return requestJson<TextbookPageDetail>(
+    `/textbooks/${encodeURIComponent(bookId)}/pages/${encodeURIComponent(String(pageNumber))}`,
+  );
+}
+
+export function ingestTextbookPages(
+  bookId: string,
+  payload: TextbookIngestRequest,
+): Promise<TextbookIngestResponse> {
+  return requestJson<TextbookIngestResponse>(
+    `/textbooks/${encodeURIComponent(bookId)}/ingest`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 const THEME_STORAGE_KEY = "dc-theme";
