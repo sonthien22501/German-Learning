@@ -264,6 +264,93 @@ class GeminiClient:
 
         return results or None
 
+    def lookup_word(
+        self,
+        word: str,
+        sentence_de: str = "",
+        sentence_en: str = "",
+        sentence_vi: str = "",
+    ) -> dict[str, str] | None:
+        clean_word = word.strip()
+        if not self.is_enabled() or not clean_word:
+            return None
+
+        context_parts = []
+        if sentence_de.strip():
+            context_parts.append(f"German sentence: {sentence_de.strip()}")
+        if sentence_en.strip():
+            context_parts.append(f"English translation: {sentence_en.strip()}")
+        if sentence_vi.strip():
+            context_parts.append(f"Vietnamese translation: {sentence_vi.strip()}")
+        context_block = "\n".join(context_parts) if context_parts else "(no sentence context)"
+
+        prompt = (
+            "Explain this German word in context for an English/Vietnamese learner. "
+            "Return strict JSON only (no markdown) with exact keys: "
+            "lemma (dictionary base form), "
+            "pos (one of: noun, verb, adjective, adverb, preposition, conjunction, pronoun, particle, other), "
+            'article ("der", "die", "das", or "" if not a noun), '
+            'plural (plural form for nouns e.g. "die Bücher", else ""), '
+            "en (concise English meaning), "
+            "vi (concise Vietnamese meaning), "
+            "note_en (short 1-sentence learner note in context), "
+            "note_vi (short 1-sentence Vietnamese learner note in context).\n"
+            f"Word: {clean_word}\n"
+            f"{context_block}"
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+        }
+        valid_pos = {
+            "noun",
+            "verb",
+            "adjective",
+            "adverb",
+            "preposition",
+            "conjunction",
+            "pronoun",
+            "particle",
+            "other",
+        }
+        try:
+            resp = httpx.post(
+                self._endpoint(),
+                params={"key": self._api_key},
+                json=payload,
+                timeout=12.0,
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = self._extract_json_object(text)
+            if not parsed:
+                return None
+
+            en = str(parsed.get("en") or "").strip()
+            vi = str(parsed.get("vi") or "").strip()
+            if not en and not vi:
+                return None
+
+            raw_pos = str(parsed.get("pos") or "other").strip().lower()
+            pos = raw_pos if raw_pos in valid_pos else "other"
+            raw_article = str(parsed.get("article") or "").strip().lower()
+            article = raw_article if raw_article in ("der", "die", "das") else ""
+            lemma = str(parsed.get("lemma") or clean_word).strip() or clean_word
+
+            return {
+                "lemma": lemma,
+                "pos": pos,
+                "article": article,
+                "plural": str(parsed.get("plural") or "").strip(),
+                "en": en,
+                "vi": vi,
+                "note_en": str(parsed.get("note_en") or "").strip(),
+                "note_vi": str(parsed.get("note_vi") or "").strip(),
+            }
+        except Exception:
+            return None
+
     def transcribe_audio(self, audio_bytes: bytes, mime_type: str = "audio/webm") -> str | None:
         if not self.is_enabled() or not audio_bytes:
             return None

@@ -826,4 +826,111 @@ describe("YouTubeSubtitleController", () => {
     );
     liveController.destroy();
   });
+
+  it("wires onLookupWord and slow TTS rate=0.75 through background messages", async () => {
+    const { player, video } = setupYouTubeDom();
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [{ tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: "müde" }] }],
+    });
+    const sendMessage = vi.fn().mockImplementation((msg: BackgroundRequest) => {
+      if (msg.type === "ENRICH_CUES") {
+        return Promise.resolve({
+          ok: true,
+          data: {
+            video_id: "lookup-vid",
+            gemini_enabled: true,
+            cues: [
+              {
+                index: 0,
+                start_ms: 1000,
+                end_ms: 4000,
+                text_de: "Ich bin müde.",
+                text_en: "I am tired.",
+                text_vi: "Tôi mệt.",
+                tokens: [
+                  {
+                    text: "müde",
+                    is_noun: false,
+                    lemma: "müde",
+                    article: null,
+                    plural: null,
+                    omitted_article: false,
+                    grammar_role: null,
+                    en: null,
+                    vi: null,
+                  },
+                ],
+              },
+            ],
+          },
+        } satisfies BackgroundResponse);
+      }
+      if ((msg as { type: string }).type === "LOOKUP_WORD") {
+        return Promise.resolve({
+          ok: true,
+          data: {
+            word: "müde",
+            lemma: "müde",
+            pos: "adjective",
+            article: "",
+            plural: "",
+            en: "tired",
+            vi: "mệt mỏi",
+            note_en: "",
+            note_vi: "",
+            source: "gemini",
+          },
+        } satisfies BackgroundResponse);
+      }
+      if (msg.type === "SPEAK_TTS") {
+        return Promise.resolve({
+          ok: true,
+          data: { audioBase64: btoa("wav"), mimeType: "audio/wav" },
+        } satisfies BackgroundResponse);
+      }
+      return Promise.resolve({ ok: false, error: "unexpected" });
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      playAudioBase64: vi.fn().mockResolvedValue(undefined),
+      sendMessage,
+    });
+
+    controller.start();
+    await controller.handleNavigate("lookup-vid");
+    video.dispatchEvent(new Event("timeupdate"));
+
+    const root = (player.querySelector("[data-dc-overlay]") as HTMLElement)
+      .shadowRoot!;
+    (root.querySelector("button.dc-token-word") as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "LOOKUP_WORD",
+        word: "müde",
+        sentence_de: "Ich bin müde.",
+      }),
+    );
+
+    (root.querySelector(".dc-btn-speak-slow") as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "SPEAK_TTS",
+        text: "müde",
+        rate: 0.75,
+      }),
+    );
+
+    controller.destroy();
+  });
 });

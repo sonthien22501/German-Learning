@@ -223,12 +223,67 @@ describe("PracticeArena and SpeakingLab", () => {
       screen.getByRole("button", { name: "Study this rule first" }),
     ).toHaveAttribute("aria-expanded", "false");
 
+    // Zero spoiler: German prompt_de / annotated_tokens hidden before submission on trilingual_translate
+    expect(screen.queryByText("Buch")).not.toBeInTheDocument();
+
     // Input placeholder does not spoil expected_hint
     const input = screen.getByLabelText("Your German answer");
     expect(input).toHaveAttribute("placeholder", "Type in German...");
     fireEvent.change(input, { target: { value: "Die T" } });
     fireEvent.click(screen.getByRole("button", { name: "ü" }));
     expect((input as HTMLInputElement).value).toBe("Die Tü");
+  });
+
+  it("hides German prompt before submission on sentence_order and trilingual_translate exercises", async () => {
+    vi.mocked(client.getNextExercise).mockResolvedValueOnce({
+      ...FIRST_EXERCISE,
+      exercise_id: "ex_order",
+      question_hash: "hash_order",
+      exercise_type: "sentence_order",
+      prompt_de: "Ich habe keinen Schlüssel.",
+      prompt_en: "Put the words in order: I have no key.",
+      prompt_vi: "Sắp xếp các từ: Tôi không có chìa khóa.",
+      options: ["Schlüssel.", "habe", "Ich", "keinen"],
+      expected_hint: "Ich habe keinen Schlüssel.",
+      annotated_tokens: [
+        {
+          text: "Ich",
+          is_noun: false,
+          lemma: "ich",
+          article: null,
+          plural: "",
+          omitted_article: false,
+          grammar_role: null,
+          en: "",
+          vi: "",
+        },
+        {
+          text: "Schlüssel",
+          is_noun: true,
+          lemma: "Schlüssel",
+          article: "der",
+          plural: "die Schlüssel",
+          omitted_article: true,
+          grammar_role: "noun",
+          en: "key",
+          vi: "chìa khóa",
+        },
+      ],
+    });
+
+    render(<PracticeArena activeStage="A1.1" onStageChange={vi.fn()} />);
+
+    expect(
+      await screen.findByText(/Put the words in order/),
+    ).toBeInTheDocument();
+    // Scrambled options are visible as buttons, NOT the full German answer box
+    expect(
+      screen.getByRole("button", { name: "Schlüssel." }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Schlüssel")).not.toBeInTheDocument();
+    expect(screen.queryByText("[der]")).not.toBeInTheDocument();
+    const input = screen.getByLabelText("Your German answer");
+    expect(input).toHaveAttribute("placeholder", "Type in German...");
   });
 
   it("evaluates pronunciation in SpeakingLab and shows score, highlighted word, and EN/VI tips", async () => {

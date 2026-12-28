@@ -9,6 +9,7 @@ import {
   type EnrichedCue,
   type HealthResponse,
   type SaveVocabResponse,
+  type WordLookupResponse,
 } from "../types";
 
 const MAX_CACHE_ENTRIES = 500;
@@ -16,9 +17,29 @@ const ENRICH_CHUNK_SIZE = 40;
 const REQUEST_TIMEOUT_MS = 15_000;
 
 const enrichCache = new Map<string, EnrichedCue>();
+const lookupCache = new Map<string, WordLookupResponse>();
 
 export function clearEnrichCache(): void {
   enrichCache.clear();
+  lookupCache.clear();
+}
+
+function getCachedLookup(key: string): WordLookupResponse | undefined {
+  const hit = lookupCache.get(key);
+  if (!hit) return undefined;
+  lookupCache.delete(key);
+  lookupCache.set(key, hit);
+  return hit;
+}
+
+function setCachedLookup(key: string, value: WordLookupResponse): void {
+  if (lookupCache.has(key)) {
+    lookupCache.delete(key);
+  } else if (lookupCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = lookupCache.keys().next().value;
+    if (oldestKey !== undefined) lookupCache.delete(oldestKey);
+  }
+  lookupCache.set(key, value);
 }
 
 function makeCueCacheKey(
@@ -201,6 +222,41 @@ export async function handleBackgroundMessage(
           mimeType: res.headers.get("Content-Type") || "audio/wav",
         },
       };
+    }
+
+    if (msg.type === "LOOKUP_WORD") {
+      const cacheKey = msg.word.trim().toLowerCase();
+      if (!cacheKey) {
+        return { ok: false, error: "Word must not be empty" };
+      }
+      const cached = getCachedLookup(cacheKey);
+      if (cached) {
+        return { ok: true, data: cached };
+      }
+      const res = await fetchWithTimeout(
+        `${baseUrl}/api/lookup`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            word: msg.word.trim(),
+            sentence_de: msg.sentence_de ?? "",
+            sentence_en: msg.sentence_en ?? "",
+            sentence_vi: msg.sentence_vi ?? "",
+          }),
+        },
+        fetchImpl,
+      );
+      if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        return {
+          ok: false,
+          error: detail || `Lookup failed (${res.status})`,
+        };
+      }
+      const data = (await res.json()) as WordLookupResponse;
+      setCachedLookup(cacheKey, data);
+      return { ok: true, data };
     }
 
     return { ok: false, error: "Unsupported message type" };

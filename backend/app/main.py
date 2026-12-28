@@ -34,6 +34,7 @@ from app.services.knowledge_service import (
     update_knowledge_item,
     update_resource,
 )
+from app.services.lookup_service import lookup_word
 from app.services.pdf_ingestor import (
     VALID_PAGE_STATUSES,
     discover_and_register_books,
@@ -94,6 +95,13 @@ app.add_middleware(
 
 class AnnotateRequest(BaseModel):
     text: str
+
+
+class WordLookupRequest(BaseModel):
+    word: str
+    sentence_de: str = ""
+    sentence_en: str = ""
+    sentence_vi: str = ""
 
 
 class ExerciseSubmitRequest(BaseModel):
@@ -300,6 +308,23 @@ def api_stage_curriculum(code: str) -> dict[str, Any]:
 def api_annotate(payload: AnnotateRequest) -> dict[str, Any]:
     with _open_db() as conn:
         return annotate_german_text(payload.text, conn=conn)
+
+
+@app.post("/api/lookup")
+def api_lookup(payload: WordLookupRequest) -> dict[str, Any]:
+    gemini = GeminiClient()
+    with _open_db() as conn:
+        try:
+            return lookup_word(
+                conn,
+                word=payload.word,
+                sentence_de=payload.sentence_de,
+                sentence_en=payload.sentence_en,
+                sentence_vi=payload.sentence_vi,
+                gemini=gemini,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/subtitles/enrich")

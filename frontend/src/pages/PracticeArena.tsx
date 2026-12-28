@@ -186,6 +186,12 @@ export function PracticeArena({
     (exercise.exercise_type === "article_gender" ||
       exercise.exercise_type === "grammar_cloze");
 
+  const hidePromptDe =
+    exercise !== null &&
+    !result &&
+    (exercise.exercise_type === "trilingual_translate" ||
+      exercise.exercise_type === "sentence_order");
+
   return (
     <div className="space-y-6">
       <div
@@ -380,16 +386,19 @@ export function PracticeArena({
             />
           ) : (
             <>
-              <div
-                className="rounded-lg px-4 py-4 text-type-heading"
-                style={{ backgroundColor: "var(--surface-subtle)" }}
-              >
-                <GermanAnnotatedText
-                  tokens={exercise.annotated_tokens}
-                  showAllArticles={showAllArticles}
-                  hideArticles={maskArticles}
-                />
-              </div>
+              {!hidePromptDe && (
+                <div
+                  className="rounded-lg px-4 py-4 text-type-heading"
+                  style={{ backgroundColor: "var(--surface-subtle)" }}
+                >
+                  <GermanAnnotatedText
+                    tokens={exercise.annotated_tokens}
+                    showAllArticles={showAllArticles}
+                    hideArticles={maskArticles}
+                    sentenceDe={exercise.prompt_de}
+                  />
+                </div>
+              )}
 
               {isChoiceMode && (
                 <div

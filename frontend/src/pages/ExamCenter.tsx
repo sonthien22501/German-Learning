@@ -354,17 +354,24 @@ export function ExamCenter({
                     </p>
                   </div>
 
-                  <div className="text-type-body font-medium">
-                    <GermanAnnotatedText
-                      tokens={q.annotated_tokens}
-                      showAllArticles={false}
-                      hideArticles={
-                        !result &&
-                        (q.exercise_type === "article_gender" ||
-                          q.exercise_type === "grammar_cloze")
-                      }
-                    />
-                  </div>
+                  {!(
+                    !result &&
+                    (q.exercise_type === "trilingual_translate" ||
+                      q.exercise_type === "sentence_order")
+                  ) && (
+                    <div className="text-type-body font-medium">
+                      <GermanAnnotatedText
+                        tokens={q.annotated_tokens}
+                        showAllArticles={false}
+                        hideArticles={
+                          !result &&
+                          (q.exercise_type === "article_gender" ||
+                            q.exercise_type === "grammar_cloze")
+                        }
+                        sentenceDe={q.prompt_de}
+                      />
+                    </div>
+                  )}
 
                   {hasChoices ? (
                     <div

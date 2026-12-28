@@ -99,6 +99,33 @@ export interface AnnotateResponse {
   tokens: AnnotatedToken[];
 }
 
+export interface WordLookupResponse {
+  word: string;
+  lemma: string;
+  pos: string;
+  article: GermanArticle | "";
+  plural: string;
+  en: string;
+  vi: string;
+  note_en: string;
+  note_vi: string;
+  source: string;
+}
+
+export interface SaveVocabResponse {
+  vocab_id: string;
+  already_saved: boolean;
+  stage_code: string;
+  lemma: string;
+  article: string;
+  plural: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+}
+
 export interface GrammarRule {
   title_de: string;
   title_en: string;

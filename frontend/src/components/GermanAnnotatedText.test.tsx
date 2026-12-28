@@ -1,10 +1,23 @@
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { GermanAnnotatedText } from "./GermanAnnotatedText";
 import { UmlautBar } from "./UmlautBar";
+import * as client from "../api/client";
 import type { AnnotatedToken } from "../types";
 
+vi.mock("../api/client", async () => {
+  const actual = await vi.importActual<typeof client>("../api/client");
+  return {
+    ...actual,
+    lookupWord: vi.fn(),
+    saveVocabWord: vi.fn(),
+  };
+});
+
 describe("GermanAnnotatedText", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
   it("renders [die] prefix badge for omitted_article noun and reveals plural, EN, and VI on click", () => {
     const tokens: AnnotatedToken[] = [
       {
@@ -203,5 +216,103 @@ describe("GermanAnnotatedText", () => {
     const kaffee = screen.getByText("Kaffee");
     expect(kaffee.closest("button")).toBeNull();
     expect(kaffee).not.toHaveClass("gender-der");
+  });
+
+  it("opens dictionary dialog for non-noun words, fetches lookupWord, and shows Listen/Slow/Save buttons", async () => {
+    vi.mocked(client.lookupWord).mockResolvedValueOnce({
+      word: "müde",
+      lemma: "müde",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "tired",
+      vi: "mệt mỏi",
+      note_en: "Common after sein.",
+      note_vi: "Phổ biến sau sein.",
+      source: "gemini",
+    });
+    vi.mocked(client.saveVocabWord).mockResolvedValueOnce({
+      vocab_id: "yt_123",
+      already_saved: false,
+      stage_code: "A1.1",
+      lemma: "müde",
+      article: "",
+      plural: "",
+      en: "tired",
+      vi: "mệt mỏi",
+      example_de: "Ich bin müde.",
+      example_en: "",
+      example_vi: "",
+    });
+
+    const tokens: AnnotatedToken[] = [
+      {
+        text: "Ich",
+        is_noun: false,
+        lemma: "ich",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "I",
+        vi: "tôi",
+      },
+      {
+        text: "müde",
+        is_noun: false,
+        lemma: "müde",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+      {
+        text: ".",
+        is_noun: false,
+        lemma: ".",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+    ];
+
+    render(<GermanAnnotatedText tokens={tokens} sentenceDe="Ich bin müde." />);
+
+    expect(screen.getByText(".").closest("button")).toBeNull();
+    const wordBtn = screen.getByRole("button", { name: "müde" });
+    fireEvent.click(wordBtn);
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("tired")).toBeInTheDocument();
+    });
+    expect(screen.getByText("mệt mỏi")).toBeInTheDocument();
+    expect(screen.getByText("adjective")).toBeInTheDocument();
+    expect(client.lookupWord).toHaveBeenCalledWith({
+      word: "müde",
+      sentence_de: "Ich bin müde.",
+    });
+
+    expect(screen.getByRole("button", { name: "Listen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Slow" })).toBeInTheDocument();
+
+    const saveBtn = screen.getByRole("button", { name: "Save word" });
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Saved" })).toBeInTheDocument();
+    });
+    expect(client.saveVocabWord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lemma: "müde",
+        en: "tired",
+        vi: "mệt mỏi",
+        example_de: "Ich bin müde.",
+      }),
+    );
   });
 });

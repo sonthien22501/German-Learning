@@ -218,4 +218,51 @@ describe("handleBackgroundMessage", () => {
     expect(body.video_id).toBe("vid-title");
     expect(body.video_title).toBe("Morning Coffee in Berlin");
   });
+
+  it("handles LOOKUP_WORD by POSTing to /api/lookup and caching by lowercased word", async () => {
+    const lookupRes = {
+      word: "müde",
+      lemma: "müde",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "tired",
+      vi: "mệt mỏi",
+      note_en: "Used after sein.",
+      note_vi: "Dùng sau sein.",
+      source: "gemini",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(lookupRes), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const first = await handleBackgroundMessage(
+      {
+        type: "LOOKUP_WORD",
+        word: "Müde",
+        sentence_de: "Ich bin müde.",
+      } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(first).toEqual({ ok: true, data: lookupRes });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/api/lookup",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    const second = await handleBackgroundMessage(
+      {
+        type: "LOOKUP_WORD",
+        word: "müde",
+        sentence_de: "Du bist müde.",
+      } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(second).toEqual({ ok: true, data: lookupRes });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

@@ -11,6 +11,7 @@ import type {
   RawCue,
   SaveVocabResponse,
   SubtitlePlacement,
+  WordLookupResponse,
 } from "../types";
 import {
   alignAnyPrimaryTrack,
@@ -467,7 +468,8 @@ export class YouTubeSubtitleController {
       this.overlay = new SubtitleOverlay(initialTarget.parent, {
         onTokenInspect: () => this.handleTokenInspect(),
         onInspectorClose: () => this.handleInspectorClose(),
-        onSpeak: (text) => this.handleSpeak(text),
+        onSpeak: (text, rate) => this.handleSpeak(text, rate),
+        onLookupWord: (token, cue) => this.handleLookupWord(token, cue),
         onSaveVocab: (token, cue) => this.handleSaveVocab(token, cue),
         onToggleEnabled: () =>
           this.updateAndEmitSettings({
@@ -582,17 +584,33 @@ export class YouTubeSubtitleController {
     void this.video.play();
   }
 
-  private async handleSpeak(text: string): Promise<void> {
+  private async handleSpeak(text: string, rate = 1.0): Promise<void> {
     const response = await this.deps.sendMessage({
       type: "SPEAK_TTS",
       backendUrl: this.settings.backendUrl,
       text,
-      rate: 1.0,
+      rate,
     });
     if (!response.ok) return;
     const data = response.data as { audioBase64: string; mimeType: string };
     const playFn = this.deps.playAudioBase64 ?? defaultPlayAudioBase64;
     await playFn(data.audioBase64, data.mimeType);
+  }
+
+  private async handleLookupWord(
+    token: AnnotatedToken,
+    cue: EnrichedCue,
+  ): Promise<WordLookupResponse | null> {
+    const response = await this.deps.sendMessage({
+      type: "LOOKUP_WORD",
+      backendUrl: this.settings.backendUrl,
+      word: token.is_noun ? token.lemma || token.text : token.text,
+      sentence_de: cue.text_de,
+      sentence_en: cue.text_en,
+      sentence_vi: cue.text_vi,
+    });
+    if (!response.ok) return null;
+    return response.data as WordLookupResponse;
   }
 
   private async handleSaveVocab(

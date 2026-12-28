@@ -261,7 +261,7 @@ describe("SubtitleOverlay", () => {
 
     const listenBtn = root.querySelector(".dc-btn-speak") as HTMLButtonElement;
     listenBtn.click();
-    expect(onSpeak).toHaveBeenCalledWith("das Buch");
+    expect(onSpeak).toHaveBeenCalledWith("das Buch", 1.0);
 
     const saveBtn = root.querySelector(".dc-btn-save") as HTMLButtonElement;
     saveBtn.click();
@@ -521,6 +521,204 @@ describe("SubtitleOverlay", () => {
     expect(
       (root.querySelector(".dc-btn-font-inc") as HTMLButtonElement).disabled,
     ).toBe(true);
+
+    overlay.destroy();
+  });
+
+  it("makes non-noun words clickable, looks up meanings via onLookupWord, fires 1.0x and 0.75x TTS, and keeps punctuation static", async () => {
+    const onSpeak = vi.fn().mockResolvedValue(undefined);
+    const onSaveVocab = vi.fn().mockResolvedValue({ already_saved: false });
+    const onLookupWord = vi.fn().mockResolvedValue({
+      word: "müde",
+      lemma: "müde",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "tired",
+      vi: "mệt mỏi",
+      note_en: "Used after sein.",
+      note_vi: "Dùng sau sein.",
+      source: "gemini",
+    });
+
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak,
+      onSaveVocab,
+      onLookupWord,
+      onToggleEnabled: vi.fn(),
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "Ich bin müde.",
+        tokens: [
+          {
+            text: "müde",
+            is_noun: false,
+            lemma: "müde",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+          {
+            text: ".",
+            is_noun: false,
+            lemma: null,
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+        ],
+      }),
+    );
+
+    const wordBtn = root.querySelector(
+      "button.dc-token-word",
+    ) as HTMLButtonElement | null;
+    expect(wordBtn).not.toBeNull();
+    expect(wordBtn!.textContent).toBe("müde");
+    expect(root.querySelectorAll("button.dc-token-word")).toHaveLength(1);
+
+    wordBtn!.click();
+    expect(root.querySelector(".dc-popover-meanings")?.textContent).toContain(
+      "Looking up meaning...",
+    );
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onLookupWord).toHaveBeenCalledTimes(1);
+    const popText = root.querySelector(".dc-popover")?.textContent ?? "";
+    expect(popText).toContain("adjective");
+    expect(popText).toContain("tired");
+    expect(popText).toContain("mệt mỏi");
+    expect(popText).toContain("Used after sein.");
+
+    (root.querySelector(".dc-btn-speak") as HTMLButtonElement).click();
+    expect(onSpeak).toHaveBeenLastCalledWith("müde", 1.0);
+
+    (root.querySelector(".dc-btn-speak-slow") as HTMLButtonElement).click();
+    expect(onSpeak).toHaveBeenLastCalledWith("müde", 0.75);
+
+    (root.querySelector(".dc-btn-save") as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(onSaveVocab).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lemma: "müde",
+        en: "tired",
+        vi: "mệt mỏi",
+      }),
+      expect.anything(),
+    );
+
+    overlay.destroy();
+  });
+
+  it("ignores stale async onLookupWord response after switching to another word", async () => {
+    let resolveFirst!: (val: unknown) => void;
+    let resolveSecond!: (val: unknown) => void;
+    const onLookupWord = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onLookupWord: onLookupWord as never,
+      onToggleEnabled: vi.fn(),
+    });
+    const root = (parent.firstElementChild as HTMLElement).shadowRoot!;
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "schnell müde",
+        tokens: [
+          {
+            text: "schnell",
+            is_noun: false,
+            lemma: "schnell",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+          {
+            text: "müde",
+            is_noun: false,
+            lemma: "müde",
+            article: null,
+            plural: null,
+            omitted_article: false,
+            grammar_role: null,
+            en: null,
+            vi: null,
+          },
+        ],
+      }),
+    );
+
+    const buttons = root.querySelectorAll("button.dc-token-word");
+    (buttons[0] as HTMLButtonElement).click();
+    (buttons[1] as HTMLButtonElement).click();
+
+    resolveSecond({
+      word: "müde",
+      lemma: "müde",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "tired",
+      vi: "mệt mỏi",
+      note_en: "",
+      note_vi: "",
+      source: "gemini",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    resolveFirst({
+      word: "schnell",
+      lemma: "schnell",
+      pos: "adjective",
+      article: "",
+      plural: "",
+      en: "STALE_FAST",
+      vi: "STALE_NHANH",
+      note_en: "",
+      note_vi: "",
+      source: "gemini",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const popText = root.querySelector(".dc-popover")?.textContent ?? "";
+    expect(popText).toContain("tired");
+    expect(popText).not.toContain("STALE_FAST");
 
     overlay.destroy();
   });

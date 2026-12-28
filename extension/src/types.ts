@@ -86,6 +86,19 @@ export interface SaveVocabResponse {
   example_vi: string;
 }
 
+export interface WordLookupResponse {
+  word: string;
+  lemma: string;
+  pos: string;
+  article: GermanArticle | "";
+  plural: string;
+  en: string;
+  vi: string;
+  note_en: string;
+  note_vi: string;
+  source: string;
+}
+
 export type OverlayFontSize = "sm" | "md" | "lg" | "xl";
 
 export function isOverlayFontSize(value: unknown): value is OverlayFontSize {
@@ -150,6 +163,14 @@ export type BackgroundRequest =
       backendUrl?: string;
       text: string;
       rate?: number;
+    }
+  | {
+      type: "LOOKUP_WORD";
+      backendUrl?: string;
+      word: string;
+      sentence_de?: string;
+      sentence_en?: string;
+      sentence_vi?: string;
     };
 
 export type BackgroundResponse<T = unknown> =

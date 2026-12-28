@@ -5,12 +5,17 @@ import {
   type ExtensionSettings,
   type GrammarRole,
   type SubtitlePlacement,
+  type WordLookupResponse,
 } from "../types";
 
 export interface SubtitleOverlayCallbacks {
   onTokenInspect: (token: AnnotatedToken, cue: EnrichedCue) => void;
   onInspectorClose: () => void;
-  onSpeak: (text: string) => Promise<void>;
+  onSpeak: (text: string, rate?: number) => Promise<void>;
+  onLookupWord?: (
+    token: AnnotatedToken,
+    cue: EnrichedCue,
+  ) => Promise<WordLookupResponse | null>;
   onSaveVocab: (
     token: AnnotatedToken,
     cue: EnrichedCue,
@@ -21,6 +26,8 @@ export interface SubtitleOverlayCallbacks {
   onReplayCue?: () => void;
   onStepFontSize?: (delta: -1 | 1) => void;
 }
+
+const WORD_TOKEN_RE = /[A-Za-zÄÖÜäöüß]/;
 
 const PLACEMENT_OPTIONS: Array<{ value: SubtitlePlacement; label: string }> = [
   { value: "below", label: "Below" },
@@ -389,6 +396,23 @@ const OVERLAY_STYLES = `
   outline-offset: 2px;
 }
 
+.dc-token-word {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 1px 3px;
+  border-radius: 5px;
+  transition: background-color 160ms var(--dc-ease);
+}
+
+.dc-token-word:hover,
+.dc-token-word:focus-visible {
+  background: rgba(148, 163, 184, 0.16);
+  outline: 2px solid var(--dc-accent);
+  outline-offset: 2px;
+}
+
 .dc-art-der {
   color: var(--dc-der-ink);
   background: var(--dc-der-bg);
@@ -510,6 +534,18 @@ const OVERLAY_STYLES = `
   padding: 2px 7px;
   border-radius: 6px;
   border: 1px solid var(--dc-border);
+}
+
+.dc-popover-pos {
+  font-size: var(--dc-font-sm);
+  font-weight: 500;
+  color: var(--dc-muted);
+}
+
+.dc-meaning-note {
+  font-size: var(--dc-font-sm);
+  color: var(--dc-muted);
+  margin: 2px 0 0;
 }
 
 .dc-popover-meta {
@@ -637,6 +673,7 @@ const OVERLAY_STYLES = `
 
 @media (prefers-reduced-motion: reduce) {
   .dc-token-noun,
+  .dc-token-word,
   .dc-popover,
   .dc-btn,
   .dc-seg-btn,
@@ -704,6 +741,7 @@ export class SubtitleOverlay {
   private currentCue: EnrichedCue | null = null;
   private lastCue: EnrichedCue | null = null;
   private inspected: { token: AnnotatedToken; cue: EnrichedCue } | null = null;
+  private inspectSeq = 0;
   private offlinePillEl: HTMLDivElement | null = null;
   private dockLeftEl: HTMLDivElement | null = null;
   private popoverEl: HTMLDivElement | null = null;
@@ -797,6 +835,7 @@ export class SubtitleOverlay {
   }
 
   closeInspector(): void {
+    this.inspectSeq += 1;
     if (!this.inspected && !this.popoverEl) return;
     this.inspected = null;
     if (this.popoverEl) {
@@ -1103,6 +1142,20 @@ export class SubtitleOverlay {
           this.openInspector(token, cue);
         });
         container.appendChild(btn);
+      } else if (WORD_TOKEN_RE.test(token.text)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dc-token dc-token-word";
+        if (this.settings.showGrammarHighlights) {
+          const rCls = roleToClass(token.grammar_role);
+          if (rCls) btn.classList.add(rCls);
+        }
+        btn.textContent = token.text;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.openInspector(token, cue);
+        });
+        container.appendChild(btn);
       } else {
         const span = document.createElement("span");
         span.className = "dc-token";
@@ -1117,6 +1170,8 @@ export class SubtitleOverlay {
   }
 
   private openInspector(token: AnnotatedToken, cue: EnrichedCue): void {
+    this.inspectSeq += 1;
+    const seq = this.inspectSeq;
     this.inspected = { token, cue };
     this.callbacks.onTokenInspect(token, cue);
 
@@ -1125,10 +1180,33 @@ export class SubtitleOverlay {
       this.popoverEl = null;
     }
 
+    const entry = {
+      lemma: token.lemma || token.text,
+      pos: token.is_noun ? "noun" : "",
+      article: (token.article || "") as AnnotatedToken["article"],
+      plural: token.plural || "",
+      en: token.en || "",
+      vi: token.vi || "",
+      note_en: "",
+      note_vi: "",
+    };
+
+    const getSpeakPhrase = () =>
+      [entry.article, entry.lemma || token.text].filter(Boolean).join(" ");
+
+    const getSaveToken = (): AnnotatedToken => ({
+      ...token,
+      lemma: entry.lemma || token.text,
+      article: entry.article || null,
+      plural: entry.plural || null,
+      en: entry.en || null,
+      vi: entry.vi || null,
+    });
+
     const pop = document.createElement("div");
     pop.className = "dc-popover";
     pop.setAttribute("role", "dialog");
-    pop.setAttribute("aria-label", `Inspect ${token.lemma || token.text}`);
+    pop.setAttribute("aria-label", `Inspect ${entry.lemma}`);
     pop.addEventListener("click", (e) => e.stopPropagation());
 
     const head = document.createElement("div");
@@ -1138,26 +1216,87 @@ export class SubtitleOverlay {
     const title = document.createElement("div");
     title.className = "dc-popover-title";
 
-    if (token.article) {
-      const art = document.createElement("span");
-      art.className = "dc-popover-art";
-      const artCls = articleClass(token.article);
-      if (artCls) art.classList.add(artCls);
-      art.textContent = token.article;
-      title.appendChild(art);
-    }
+    const pluralEl = document.createElement("p");
+    pluralEl.className = "dc-popover-meta";
 
-    const lemmaEl = document.createElement("span");
-    lemmaEl.textContent = token.lemma || token.text;
-    title.appendChild(lemmaEl);
+    const meanings = document.createElement("div");
+    meanings.className = "dc-popover-meanings";
+
+    const renderHeadAndMeanings = (loading = false, notFound = false) => {
+      title.innerHTML = "";
+      if (entry.article) {
+        const art = document.createElement("span");
+        art.className = "dc-popover-art";
+        const artCls = articleClass(entry.article);
+        if (artCls) art.classList.add(artCls);
+        art.textContent = entry.article;
+        title.appendChild(art);
+      } else if (entry.pos) {
+        const posEl = document.createElement("span");
+        posEl.className = "dc-popover-pos";
+        posEl.textContent = entry.pos;
+        title.appendChild(posEl);
+      }
+
+      const lemmaEl = document.createElement("span");
+      lemmaEl.textContent = entry.lemma;
+      title.appendChild(lemmaEl);
+      pop.setAttribute("aria-label", `Inspect ${entry.lemma}`);
+
+      if (entry.plural) {
+        pluralEl.textContent = `Plural: ${entry.plural}`;
+        pluralEl.classList.remove("dc-hidden");
+      } else {
+        pluralEl.textContent = "";
+        pluralEl.classList.add("dc-hidden");
+      }
+
+      meanings.innerHTML = "";
+      if (loading) {
+        const status = document.createElement("div");
+        status.className = "dc-meaning-note";
+        status.textContent = "Looking up meaning...";
+        meanings.appendChild(status);
+        meanings.classList.remove("dc-hidden");
+      } else if (entry.vi || entry.en || entry.note_en || entry.note_vi) {
+        if (entry.vi) {
+          const vi = document.createElement("div");
+          vi.className = "dc-meaning-vi";
+          vi.textContent = entry.vi;
+          meanings.appendChild(vi);
+        }
+        if (entry.en) {
+          const en = document.createElement("div");
+          en.className = "dc-meaning-en";
+          en.textContent = entry.en;
+          meanings.appendChild(en);
+        }
+        if (entry.note_en) {
+          const noteEn = document.createElement("p");
+          noteEn.className = "dc-meaning-note";
+          noteEn.textContent = entry.note_en;
+          meanings.appendChild(noteEn);
+        }
+        if (entry.note_vi) {
+          const noteVi = document.createElement("p");
+          noteVi.className = "dc-meaning-note";
+          noteVi.textContent = entry.note_vi;
+          meanings.appendChild(noteVi);
+        }
+        meanings.classList.remove("dc-hidden");
+      } else if (notFound) {
+        const empty = document.createElement("div");
+        empty.className = "dc-meaning-note";
+        empty.textContent = "No dictionary entry found.";
+        meanings.appendChild(empty);
+        meanings.classList.remove("dc-hidden");
+      } else {
+        meanings.classList.add("dc-hidden");
+      }
+    };
+
     titleWrap.appendChild(title);
-
-    if (token.plural) {
-      const pluralEl = document.createElement("p");
-      pluralEl.className = "dc-popover-meta";
-      pluralEl.textContent = `Plural: ${token.plural}`;
-      titleWrap.appendChild(pluralEl);
-    }
+    titleWrap.appendChild(pluralEl);
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -1169,31 +1308,40 @@ export class SubtitleOverlay {
     head.appendChild(titleWrap);
     head.appendChild(closeBtn);
     pop.appendChild(head);
+    pop.appendChild(meanings);
 
-    if (token.vi || token.en) {
-      const meanings = document.createElement("div");
-      meanings.className = "dc-popover-meanings";
-      if (token.vi) {
-        const vi = document.createElement("div");
-        vi.className = "dc-meaning-vi";
-        vi.textContent = token.vi;
-        meanings.appendChild(vi);
-      }
-      if (token.en) {
-        const en = document.createElement("div");
-        en.className = "dc-meaning-en";
-        en.textContent = token.en;
-        meanings.appendChild(en);
-      }
-      pop.appendChild(meanings);
+    const needsLookup =
+      (!entry.en || !entry.vi) && Boolean(this.callbacks.onLookupWord);
+    renderHeadAndMeanings(needsLookup, false);
+
+    if (needsLookup && this.callbacks.onLookupWord) {
+      void this.callbacks
+        .onLookupWord(token, cue)
+        .then((res) => {
+          if (seq !== this.inspectSeq || !this.popoverEl) return;
+          if (res) {
+            if (res.lemma) entry.lemma = res.lemma;
+            if (res.pos) entry.pos = res.pos;
+            if (res.article) entry.article = res.article;
+            if (res.plural) entry.plural = res.plural;
+            if (res.en) entry.en = res.en;
+            if (res.vi) entry.vi = res.vi;
+            if (res.note_en) entry.note_en = res.note_en;
+            if (res.note_vi) entry.note_vi = res.note_vi;
+            renderHeadAndMeanings(false, !entry.en && !entry.vi);
+          } else {
+            renderHeadAndMeanings(false, !entry.en && !entry.vi);
+          }
+        })
+        .catch(() => {
+          if (seq !== this.inspectSeq || !this.popoverEl) return;
+          renderHeadAndMeanings(false, !entry.en && !entry.vi);
+        });
     }
 
     const actions = document.createElement("div");
     actions.className = "dc-popover-actions";
 
-    const speakPhrase = [token.article, token.lemma || token.text]
-      .filter(Boolean)
-      .join(" ");
     const speakBtn = document.createElement("button");
     speakBtn.type = "button";
     speakBtn.className = "dc-btn dc-btn-speak";
@@ -1204,7 +1352,20 @@ export class SubtitleOverlay {
     speakLabel.textContent = "Listen";
     speakBtn.appendChild(speakLabel);
     speakBtn.addEventListener("click", () => {
-      void this.callbacks.onSpeak(speakPhrase);
+      void this.callbacks.onSpeak(getSpeakPhrase(), 1.0);
+    });
+
+    const slowBtn = document.createElement("button");
+    slowBtn.type = "button";
+    slowBtn.className = "dc-btn dc-btn-speak-slow";
+    slowBtn.appendChild(
+      createSvgIcon(["M11 5 6 9H2v6h4l5 4V5z", "M15.54 8.46a5 5 0 0 1 0 7.07"]),
+    );
+    const slowLabel = document.createElement("span");
+    slowLabel.textContent = "Slow";
+    slowBtn.appendChild(slowLabel);
+    slowBtn.addEventListener("click", () => {
+      void this.callbacks.onSpeak(getSpeakPhrase(), 0.75);
     });
 
     const saveBtn = document.createElement("button");
@@ -1215,7 +1376,7 @@ export class SubtitleOverlay {
       saveBtn.disabled = true;
       saveBtn.textContent = "Saving...";
       void this.callbacks
-        .onSaveVocab(token, cue)
+        .onSaveVocab(getSaveToken(), cue)
         .then(() => {
           saveBtn.className = "dc-btn dc-btn-saved dc-btn-save";
           saveBtn.textContent = "Saved ✓";
@@ -1227,6 +1388,7 @@ export class SubtitleOverlay {
     });
 
     actions.appendChild(speakBtn);
+    actions.appendChild(slowBtn);
     actions.appendChild(saveBtn);
     pop.appendChild(actions);
 
