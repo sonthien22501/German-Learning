@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hudEnabled = true
     private var gamingQuietMode = true
     private var lastSnapshot = AppSnapshot(bundleId: "", appName: "Unknown", isFullscreen: false)
+    private var lastUnlockEventAt: Date?
+    private var speechGeneration: Int = 0
 
     init(config: DaemonConfig = DaemonConfig()) {
         self.config = config
@@ -162,8 +164,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private static func isAppFullscreen(pid: pid_t) -> Bool {
-        guard let screenSize = NSScreen.main?.frame.size, screenSize.width > 0, screenSize.height > 0 else {
+        let screens = NSScreen.screens.filter { $0.frame.width > 0 && $0.frame.height > 0 }
+        guard let primaryHeight = NSScreen.screens.first?.frame.height, !screens.isEmpty else {
             return false
+        }
+        // Convert AppKit bottom-left screen frames into CoreGraphics top-left window coordinates.
+        let cgFrames = screens.map { screen in
+            CGRect(
+                x: screen.frame.origin.x,
+                y: primaryHeight - screen.frame.origin.y - screen.frame.height,
+                width: screen.frame.width,
+                height: screen.frame.height
+            )
         }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let infoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
@@ -181,8 +193,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else {
                 continue
             }
-            if bounds.width >= screenSize.width - 2 && bounds.height >= screenSize.height - 2 {
-                return true
+            for screenFrame in cgFrames {
+                let overlap = bounds.intersection(screenFrame)
+                if !overlap.isNull
+                    && overlap.width >= screenFrame.width - 4
+                    && overlap.height >= screenFrame.height - 4
+                {
+                    return true
+                }
             }
         }
         return false
@@ -200,9 +218,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleUnlockEvent() {
+        let now = Date()
+        if let last = lastUnlockEventAt, now.timeIntervalSince(last) < 8 {
+            return
+        }
+        lastUnlockEventAt = now
+
         let snapshot = captureFrontmostSnapshot()
         lastSnapshot = snapshot
-        let action = engine.handleScreenUnlock(now: Date(), snapshot: snapshot)
+        let action = engine.handleScreenUnlock(now: now, snapshot: snapshot)
         if case .showPopup(let reason) = action {
             popupWindow.show(reason: reason)
         }
@@ -214,10 +238,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let word = try await client.fetchTicker()
             currentWord = word
+            let now = Date()
+            if let snoozeDate = word.snoozedUntilDate(), snoozeDate > now {
+                engine.applySnooze(until: snoozeDate)
+                if popupWindow.isVisible {
+                    popupWindow.hide()
+                }
+            }
             statusItem.button?.title = word.menuBarTitle
             cornerHUD.update(word: word)
             updateWordMenuItems()
             updateHUDVisibility(snapshot: lastSnapshot)
+            updateStatusLabel(snapshot: lastSnapshot)
         } catch {
             if currentWord == nil {
                 statusItem.button?.title = "DE (offline)"
@@ -246,13 +278,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
+        speechGeneration += 1
+        let gen = speechGeneration
+
         if let process = speechProcess, process.isRunning {
             process.terminate()
         }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        process.arguments = ["-v", "Anna", "-r", String(rate), trimmed]
+        process.arguments = ["-v", "Anna", "-r", String(rate), "--", trimmed]
+        process.terminationHandler = { [weak self] proc in
+            guard proc.terminationReason == .exit && proc.terminationStatus != 0 else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.speechGeneration == gen else { return }
+                let fallback = Process()
+                fallback.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+                fallback.arguments = ["-r", String(rate), "--", trimmed]
+                do {
+                    try fallback.run()
+                    self.speechProcess = fallback
+                } catch {
+                    self.speechProcess = nil
+                }
+            }
+        }
         do {
             try process.run()
             speechProcess = process

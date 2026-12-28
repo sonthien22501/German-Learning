@@ -42,9 +42,19 @@ final class PopupWindow: NSObject, WKNavigationDelegate {
         panel.center()
     }
 
+    var isVisible: Bool {
+        panel.isVisible
+    }
+
+    func hide() {
+        panel.orderOut(nil)
+    }
+
     func show(reason: TriggerReason? = nil, activateApp: Bool = false) {
         panel.title = Self.title(for: reason)
-        loadPopup()
+        if !panel.isVisible {
+            loadPopup()
+        }
         panel.makeKeyAndOrderFront(nil)
         if activateApp {
             NSApp.activate(ignoringOtherApps: true)

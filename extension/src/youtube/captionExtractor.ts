@@ -257,16 +257,21 @@ export function normalizeLiveCaptionText(raw: string): string {
   return normalizeText(raw.replace(/\s+['’]\s*(m|s|t|re|ve|ll|d)\b/gi, "'$1"));
 }
 
+function sortByStartMs(cues: RawCue[]): RawCue[] {
+  return [...cues].sort((a, b) => a.start_ms - b.start_ms);
+}
+
 export function alignParallelTracks(
   deCues: RawCue[],
   viCues: RawCue[],
   enCues: RawCue[],
   toleranceMs = 400,
 ): AlignedCue[] {
-  const sortedVi = [...viCues].sort((a, b) => a.start_ms - b.start_ms);
-  const sortedEn = [...enCues].sort((a, b) => a.start_ms - b.start_ms);
+  const sortedDe = sortByStartMs(deCues);
+  const sortedVi = sortByStartMs(viCues);
+  const sortedEn = sortByStartMs(enCues);
 
-  return deCues.map((de, index) => ({
+  return sortedDe.map((de, index) => ({
     index,
     start_ms: de.start_ms,
     end_ms: de.end_ms,
@@ -298,8 +303,9 @@ export function alignAnyPrimaryTrack(
     );
   }
   if (enCues.length > 0) {
-    const sortedVi = [...viCues].sort((a, b) => a.start_ms - b.start_ms);
-    return enCues.map((en, index) => ({
+    const sortedEn = sortByStartMs(enCues);
+    const sortedVi = sortByStartMs(viCues);
+    return sortedEn.map((en, index) => ({
       index,
       start_ms: en.start_ms,
       end_ms: en.end_ms,
@@ -315,8 +321,9 @@ export function alignAnyPrimaryTrack(
     }));
   }
   if (viCues.length > 0) {
-    const sortedEn = [...enCues].sort((a, b) => a.start_ms - b.start_ms);
-    return viCues.map((vi, index) => ({
+    const sortedVi = sortByStartMs(viCues);
+    const sortedEn = sortByStartMs(enCues);
+    return sortedVi.map((vi, index) => ({
       index,
       start_ms: vi.start_ms,
       end_ms: vi.end_ms,
@@ -338,18 +345,30 @@ export function findActiveCue(
   cues: readonly { start_ms: number; end_ms: number }[],
   timeMs: number,
 ): number {
+  if (cues.length === 0) return -1;
+
+  // Binary search for the rightmost cue with start_ms <= timeMs
   let lo = 0;
   let hi = cues.length - 1;
+  let rightmost = -1;
 
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
-    const cue = cues[mid];
-    if (timeMs < cue.start_ms) {
-      hi = mid - 1;
-    } else if (timeMs >= cue.end_ms) {
+    if (cues[mid].start_ms <= timeMs) {
+      rightmost = mid;
       lo = mid + 1;
     } else {
-      return mid;
+      hi = mid - 1;
+    }
+  }
+
+  if (rightmost === -1) return -1;
+
+  // Scan backward up to 4 cues to handle overlapping YouTube ASR windows
+  const floor = Math.max(0, rightmost - 4);
+  for (let i = rightmost; i >= floor; i -= 1) {
+    if (timeMs >= cues[i].start_ms && timeMs < cues[i].end_ms) {
+      return i;
     }
   }
 

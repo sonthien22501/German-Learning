@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkCheck, BookmarkPlus, Volume2, X } from "lucide-react";
-import { getTtsUrl, lookupWord, saveVocabWord } from "../api/client";
+import { lookupWord, saveVocabWord } from "../api/client";
+import { playGermanTts } from "../utils/tts";
 import type {
   AnnotatedToken,
   GermanArticle,
@@ -133,7 +134,7 @@ export function GermanAnnotatedText({
     const queryWord = activeToken.is_noun
       ? activeToken.lemma || activeToken.text
       : activeToken.text;
-    const cacheKey = queryWord.trim().toLowerCase();
+    const cacheKey = queryWord.trim();
     const cached = lookupCacheRef.current.get(cacheKey);
     if (cached) {
       setLookupLoading(false);
@@ -180,15 +181,12 @@ export function GermanAnnotatedText({
     if (!speakPhrase) return;
     setAudioError(null);
     setPlayingRate(rate);
-    const audio = new Audio(getTtsUrl(speakPhrase, rate));
-    audio.onended = () => setPlayingRate(null);
-    audio.onerror = () => {
-      setPlayingRate(null);
-      setAudioError("Anna audio is unavailable right now.");
-    };
-    void audio.play().catch(() => {
-      setPlayingRate(null);
-      setAudioError("Audio playback was blocked.");
+    playGermanTts(speakPhrase, rate, {
+      onEnd: () => setPlayingRate(null),
+      onError: (msg) => {
+        setPlayingRate(null);
+        setAudioError(msg);
+      },
     });
   }
 

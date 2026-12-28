@@ -1,8 +1,10 @@
 import {
   loadChromeSettings,
+  loadLocalStorage,
   saveChromeSettings,
   sendRuntimeMessage,
 } from "../chromeBridge";
+import { PASS_UNTIL_STORAGE_KEY } from "../distraction/distractionGate";
 import {
   DEFAULT_SETTINGS,
   isOverlayFontSize,
@@ -29,6 +31,8 @@ const BOOLEAN_FIELDS: Array<[string, keyof ExtensionSettings]> = [
   ["toggle-showGrammarHighlights", "showGrammarHighlights"],
   ["toggle-autoPauseOnLookup", "autoPauseOnLookup"],
   ["toggle-hideNativeCaptions", "hideNativeCaptions"],
+  ["toggle-distractionGateEnabled", "distractionGateEnabled"],
+  ["toggle-readingImmersionEnabled", "readingImmersionEnabled"],
 ];
 
 function setStatus(el: HTMLElement | null, res: BackgroundResponse): void {
@@ -72,6 +76,51 @@ export async function initPopup(
   const placementSelect = doc.getElementById(
     "select-placement",
   ) as HTMLSelectElement | null;
+  const passStatusEl = doc.getElementById("dc-pass-status");
+  const triggerQuizBtn = doc.getElementById(
+    "btn-trigger-quiz",
+  ) as HTMLButtonElement | null;
+
+  const refreshPassStatus = async () => {
+    if (
+      !passStatusEl ||
+      typeof chrome === "undefined" ||
+      !chrome?.storage?.local
+    ) {
+      return;
+    }
+    const passUntil = await loadLocalStorage<number>(PASS_UNTIL_STORAGE_KEY, 0);
+    if (passUntil > Date.now()) {
+      const minsLeft = Math.max(
+        1,
+        Math.ceil((passUntil - Date.now()) / 60_000),
+      );
+      passStatusEl.textContent = `Break pass active · ${minsLeft}m left`;
+      passStatusEl.hidden = false;
+    } else {
+      passStatusEl.hidden = true;
+    }
+  };
+
+  triggerQuizBtn?.addEventListener("click", () => {
+    try {
+      if (typeof chrome !== "undefined" && chrome?.tabs?.query) {
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+          const tabId = tabs?.[0]?.id;
+          if (typeof tabId !== "number") return;
+          try {
+            chrome.tabs.sendMessage(tabId, { type: "DC_TRIGGER_QUIZ" }, () => {
+              void chrome.runtime?.lastError;
+            });
+          } catch {
+            // Restricted browser page
+          }
+        });
+      }
+    } catch {
+      // Ignore unavailable tabs API
+    }
+  });
 
   const syncStudioLink = () => {
     if (studioLink && isValidLocalBackendUrl(settings.backendUrl)) {
@@ -150,6 +199,7 @@ export async function initPopup(
     void refreshHealth();
   });
 
+  await refreshPassStatus();
   await refreshHealth();
 }
 

@@ -42,13 +42,13 @@ def test_seed_knowledge_and_resources_idempotent(tmp_path: Path) -> None:
             ).fetchall()
         }
 
-        assert k_total == 42
+        assert k_total == 46
         assert k_cats == {
-            "efficiency_tip": 10,
-            "grammar_hack": 10,
+            "efficiency_tip": 11,
+            "grammar_hack": 11,
             "false_friend": 7,
             "fun_fact": 9,
-            "culture_note": 6,
+            "culture_note": 8,
         }
         assert r_total == 25
         assert r_cats == {
@@ -68,9 +68,9 @@ def test_knowledge_filtering_and_random_anti_repeat(tmp_path: Path, monkeypatch)
         r = client.get("/api/knowledge")
         assert r.status_code == 200
         body = r.json()
-        assert body["total"] == 42
-        assert len(body["items"]) == 42
-        assert body["counts_by_category"]["efficiency_tip"] == 10
+        assert body["total"] == 46
+        assert len(body["items"]) == 46
+        assert body["counts_by_category"]["efficiency_tip"] == 11
 
         r_cat = client.get("/api/knowledge?category=false_friend")
         assert r_cat.status_code == 200

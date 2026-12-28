@@ -117,6 +117,38 @@
         </div>
       </section>
 
+      <section class="group" aria-label="Focus and reading">
+        <div class="row">
+          <label for="toggle-distractionGateEnabled"
+            >Force-learn distraction gate</label
+          >
+          <label class="switch" for="toggle-distractionGateEnabled">
+            <input id="toggle-distractionGateEnabled" type="checkbox" checked />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="row">
+          <label for="toggle-readingImmersionEnabled"
+            >Web &amp; email inline hints</label
+          >
+          <label class="switch" for="toggle-readingImmersionEnabled">
+            <input
+              id="toggle-readingImmersionEnabled"
+              type="checkbox"
+              checked
+            />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <p id="dc-pass-status" class="pass-status" hidden></p>
+        <button id="btn-trigger-quiz" class="btn btn-full" type="button">
+          Trigger 2-Word Quiz Now
+        </button>
+        <p class="reader-tip">
+          Alt+Click any word on web pages for German audio.
+        </p>
+      </section>
+
       <section class="group" aria-label="Local Brain connection">
         <label class="field-label" for="input-backendUrl"
           >Local Brain URL</label

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "DeutschCompanion — 3-Language YouTube Subtitles",
-  "version": "0.1.0",
-  "description": "German [der/die/das], Vietnamese, and English parallel subtitles for YouTube with click-to-inspect word popovers and Anna TTS.",
+  "name": "DeutschCompanion — German Everywhere & YouTube Subtitles",
+  "version": "0.2.0",
+  "description": "German [der/die/das], Vietnamese, and English parallel subtitles for YouTube, no-caption study cards, distraction break quizzes, and web reading helpers.",
   "permissions": ["storage"],
   "host_permissions": [
     "https://www.youtube.com/*",
@@ -28,7 +28,11 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://www.youtube.com/*"],
+      "matches": ["<all_urls>"],
+      "exclude_matches": [
+        "http://127.0.0.1:8765/*",
+        "http://localhost:8765/*"
+      ],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

@@ -28,6 +28,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   const [result, setResult] = useState<ExerciseSubmitResponse | null>(null);
   const [completedCount, setCompletedCount] = useState(0);
   const [snoozeMessage, setSnoozeMessage] = useState<string | null>(null);
+  const [snoozeAccepted, setSnoozeAccepted] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -67,7 +68,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   }, [loadTicker, loadExercise]);
 
   async function handleSubmit() {
-    if (!exercise || !answer.trim()) return;
+    if (!exercise || result !== null || !answer.trim()) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -79,7 +80,9 @@ export function PopupMode({ activeStage }: PopupModeProps) {
         answer: answer.trim(),
       });
       setResult(res);
-      setCompletedCount((c) => c + 1);
+      if (res.correct) {
+        setCompletedCount((c) => c + 1);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Submission failed.");
     } finally {
@@ -92,6 +95,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
     setError(null);
     try {
       const res = await requestSnooze(30, completedCount);
+      setSnoozeAccepted(res.accepted);
       if (res.accepted) {
         setSnoozeMessage("Snoozed for 30 minutes. Have fun.");
       } else {
@@ -126,6 +130,16 @@ export function PopupMode({ activeStage }: PopupModeProps) {
     exercise.options.length > 0 &&
     (exercise.exercise_type === "article_gender" ||
       exercise.exercise_type === "grammar_cloze");
+  const maskArticles =
+    exercise !== null &&
+    !result &&
+    (exercise.exercise_type === "article_gender" ||
+      exercise.exercise_type === "grammar_cloze");
+  const hidePromptDe =
+    exercise !== null &&
+    !result &&
+    (exercise.exercise_type === "trilingual_translate" ||
+      exercise.exercise_type === "sentence_order");
 
   return (
     <div className="mx-auto max-w-md space-y-4 p-4">
@@ -204,15 +218,19 @@ export function PopupMode({ activeStage }: PopupModeProps) {
               </p>
             </div>
 
-            <div
-              className="rounded-md px-3 py-3 text-type-heading"
-              style={{ backgroundColor: "var(--surface-subtle)" }}
-            >
-              <GermanAnnotatedText
-                tokens={exercise.annotated_tokens}
-                showAllArticles={false}
-              />
-            </div>
+            {!hidePromptDe && (
+              <div
+                className="rounded-md px-3 py-3 text-type-heading"
+                style={{ backgroundColor: "var(--surface-subtle)" }}
+              >
+                <GermanAnnotatedText
+                  tokens={exercise.annotated_tokens}
+                  showAllArticles={false}
+                  hideArticles={maskArticles}
+                  sentenceDe={exercise.prompt_de}
+                />
+              </div>
+            )}
 
             {hasChoices ? (
               <div className="flex flex-wrap gap-2">
@@ -229,9 +247,10 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                           : "";
                   return (
                     <button
-                      className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-4 text-type-sm font-semibold ${genderCls || (selected ? "bauhaus-btn-primary" : "bauhaus-btn-secondary")} ${selected && genderCls ? "ring-2 ring-offset-1" : ""}`}
+                      className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${genderCls || (selected ? "bauhaus-btn-primary" : "bauhaus-btn-secondary")} ${selected && genderCls ? "ring-2 ring-offset-1" : ""}`}
                       key={opt}
                       type="button"
+                      disabled={result !== null}
                       onClick={() => setAnswer(opt)}
                       aria-pressed={selected}
                     >
@@ -250,9 +269,15 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                   id="popup-answer"
                   type="text"
                   value={answer}
+                  disabled={result !== null}
                   onChange={(e) => setAnswer(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !result && answer.trim()) {
+                      void handleSubmit();
+                    }
+                  }}
                   placeholder="Type in German..."
-                  className="w-full rounded-md border px-3 py-2 text-type-body"
+                  className="w-full rounded-md border px-3 py-2 text-type-body disabled:opacity-60"
                   style={{
                     backgroundColor: "var(--surface)",
                     borderColor: "var(--border-strong)",
@@ -294,7 +319,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                 className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
                 type="button"
                 onClick={() => void handleSubmit()}
-                disabled={submitting || !answer.trim()}
+                disabled={submitting || result !== null || !answer.trim()}
               >
                 Check answer
               </button>
@@ -324,7 +349,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
         {snoozeMessage && (
           <p
             role="status"
-            className="status-ok m-0 rounded-md border px-3 py-2 text-type-sm"
+            className={`${snoozeAccepted ? "status-ok" : "status-warn"} m-0 rounded-md border px-3 py-2 text-type-sm`}
           >
             {snoozeMessage}
           </p>

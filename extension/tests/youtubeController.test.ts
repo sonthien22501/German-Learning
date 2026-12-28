@@ -211,8 +211,12 @@ describe("YouTubeSubtitleController", () => {
     controller.destroy();
   });
 
-  it("toggles dc-hide-native-captions class based on enabled and hideNativeCaptions", () => {
-    const { player } = setupYouTubeDom();
+  it("hides native captions ONLY when enabled, hideNativeCaptions, and renderable subtitles exist (#7)", async () => {
+    const { player, video } = setupYouTubeDom();
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [{ tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: "Buch" }] }],
+    });
     const controller = new YouTubeSubtitleController({
       doc: document,
       win: window,
@@ -222,12 +226,24 @@ describe("YouTubeSubtitleController", () => {
         hideNativeCaptions: true,
       },
       onSettingsChange: vi.fn(),
-      fetchPageHtml: vi.fn().mockResolvedValue(""),
-      fetchTrackText: vi.fn().mockResolvedValue(""),
-      sendMessage: vi.fn().mockResolvedValue({ ok: false, error: "off" }),
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      sendMessage: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          video_id: "vid-hide",
+          gemini_enabled: false,
+          cues: [makeEnrichedCue("Buch")],
+        },
+      } satisfies BackgroundResponse),
     });
 
     controller.start();
+    // Zero captions yet -> must NOT hide native captions
+    expect(player.classList.contains("dc-hide-native-captions")).toBe(false);
+
+    await controller.handleNavigate("vid-hide");
+    video.dispatchEvent(new Event("timeupdate"));
     expect(player.classList.contains("dc-hide-native-captions")).toBe(true);
 
     controller.applySettings({ ...DEFAULT_SETTINGS, enabled: false });
@@ -931,6 +947,204 @@ describe("YouTubeSubtitleController", () => {
       }),
     );
 
+    controller.destroy();
+  });
+
+  it("enriches long videos progressively in 20-cue windows starting near currentTime (#9)", async () => {
+    const { video } = setupYouTubeDom();
+    video.currentTime = 45; // around cue index 22 (each cue 2s)
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const events = Array.from({ length: 45 }, (_, i) => ({
+      tStartMs: i * 2000,
+      dDurationMs: 1800,
+      segs: [{ utf8: `Satz ${i}` }],
+    }));
+    const enrichBatches: number[][] = [];
+    const sendMessage = vi.fn().mockImplementation((msg: BackgroundRequest) => {
+      if (msg.type === "ENRICH_CUES") {
+        enrichBatches.push(msg.cues.map((c) => c.index));
+        return Promise.resolve({
+          ok: true,
+          data: {
+            video_id: "long-vid",
+            gemini_enabled: false,
+            cues: msg.cues.map((c) => ({
+              ...c,
+              translation_source: "youtube",
+              tokens: [],
+            })),
+          },
+        } satisfies BackgroundResponse);
+      }
+      return Promise.resolve({ ok: false, error: "unexpected" });
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(JSON.stringify({ events })),
+      sendMessage,
+    });
+
+    controller.start();
+    await controller.handleNavigate("long-vid");
+
+    expect(enrichBatches.length).toBe(3);
+    expect(enrichBatches[0].length).toBeLessThanOrEqual(20);
+    expect(enrichBatches[0]).toContain(22);
+
+    controller.destroy();
+  });
+
+  it("supports Shorts player, late live observer mount, live Replay, and Home SPA exit (#6, #7, #17)", async () => {
+    vi.useFakeTimers();
+    const originalPath = window.location.pathname;
+    window.history.replaceState({}, "", "/shorts/short1");
+
+    const sendMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        video_id: "short1",
+        gemini_enabled: false,
+        cues: [makeEnrichedCue("Hallo Shorts", 5000, 8000)],
+      },
+    } satisfies BackgroundResponse);
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue("<html>no tracks</html>"),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage,
+      liveDebounceMs: 0,
+    });
+
+    // Player does NOT exist yet when navigation fires
+    controller.start();
+    await controller.handleNavigate("short1");
+
+    // Mount active Shorts player late
+    document.body.innerHTML = `
+      <ytd-reel-video-renderer is-active>
+        <div id="shorts-player">
+          <video></video>
+          <div class="ytp-caption-window-container">
+            <span class="ytp-caption-segment"></span>
+          </div>
+        </div>
+      </ytd-reel-video-renderer>
+    `;
+    const video = document.querySelector("video") as HTMLVideoElement;
+    let currentTime = 6;
+    Object.defineProperty(video, "currentTime", {
+      get: () => currentTime,
+      set: (v: number) => {
+        currentTime = v;
+      },
+      configurable: true,
+    });
+
+    // Poll interval attaches to late-mounted Shorts player and starts pending live observer
+    vi.advanceTimersByTime(1000);
+    const seg = document.querySelector(".ytp-caption-segment") as HTMLElement;
+    seg.textContent = "Hallo Shorts";
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(10);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "ENRICH_CUES",
+        cues: [expect.objectContaining({ text_de: "Hallo Shorts" })],
+      }),
+    );
+
+    // Live Replay (Alt+ArrowLeft) seeks back to live cue start_ms (#17)
+    currentTime = 9.5;
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true }),
+    );
+    expect(currentTime).toBeCloseTo(5.0, 2);
+
+    // Navigate back to YouTube Home -> urlPollTimer cleans up
+    window.history.replaceState({}, "", "/");
+    vi.advanceTimersByTime(1000);
+    await Promise.resolve();
+    const shortsPlayer = document.querySelector(
+      "#shorts-player",
+    ) as HTMLElement;
+    expect(shortsPlayer.classList.contains("dc-hide-native-captions")).toBe(
+      false,
+    );
+
+    window.history.replaceState({}, "", originalPath);
+    controller.destroy();
+  });
+
+  it("switches to No-Captions Active Study Mode after 3.5s with zero tracks and zero live cues", async () => {
+    vi.useFakeTimers();
+    const originalUrl = window.location.pathname + window.location.search;
+    window.history.replaceState({}, "", "/watch?v=nosubs-vid");
+    const { player } = setupYouTubeDom();
+    const sendMessage = vi.fn().mockImplementation((msg: BackgroundRequest) => {
+      if (msg.type === "FETCH_HABIT_QUIZ") {
+        return Promise.resolve({
+          ok: true,
+          data: {
+            source: "offline",
+            cards: [
+              {
+                id: "c1",
+                lemma: "Termin",
+                article: "der",
+                plural: "die Termine",
+                en: "appointment",
+                vi: "lịch hẹn",
+                example_de: "Ich habe morgen einen Termin.",
+                example_en: "I have an appointment tomorrow.",
+                example_vi: "Ngày mai tôi có lịch hẹn.",
+                prompt: 'What does "der Termin" mean?',
+                options: ["appointment", "key", "bill", "work"],
+                correct_answer: "appointment",
+              },
+            ],
+          },
+        } satisfies BackgroundResponse);
+      }
+      return Promise.resolve({ ok: false, offline: true, error: "off" });
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue("<html>no tracks</html>"),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage,
+      noSubsDelayMs: 3500,
+    });
+
+    controller.start();
+    await controller.handleNavigate("nosubs-vid");
+    await vi.advanceTimersByTimeAsync(3500);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(player.classList.contains("dc-hide-native-captions")).toBe(false);
+    const root = (player.querySelector("[data-dc-overlay]") as HTMLElement)
+      .shadowRoot!;
+    expect(root.textContent).toContain("No captions on this video");
+    expect(root.textContent).toContain("Termin");
+    expect(root.textContent).toContain("der");
+
+    window.history.replaceState({}, "", originalUrl || "/");
     controller.destroy();
   });
 });

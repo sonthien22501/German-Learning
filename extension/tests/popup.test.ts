@@ -92,6 +92,8 @@ describe("popup UI", () => {
       ["toggle-showGrammarHighlights", "showGrammarHighlights"],
       ["toggle-autoPauseOnLookup", "autoPauseOnLookup"],
       ["toggle-hideNativeCaptions", "hideNativeCaptions"],
+      ["toggle-distractionGateEnabled", "distractionGateEnabled"],
+      ["toggle-readingImmersionEnabled", "readingImmersionEnabled"],
     ];
 
     for (const [id, key] of toggleIds) {

@@ -315,4 +315,68 @@ describe("GermanAnnotatedText", () => {
       }),
     );
   });
+
+  it("keeps lookup cache case-sensitive so Essen and essen do not collide", async () => {
+    vi.mocked(client.lookupWord)
+      .mockResolvedValueOnce({
+        word: "Essen",
+        lemma: "Essen",
+        pos: "noun",
+        article: "das",
+        plural: "",
+        en: "food",
+        vi: "đồ ăn",
+        note_en: "",
+        note_vi: "",
+        source: "dict",
+      })
+      .mockResolvedValueOnce({
+        word: "essen",
+        lemma: "essen",
+        pos: "verb",
+        article: "",
+        plural: "",
+        en: "to eat",
+        vi: "ăn",
+        note_en: "",
+        note_vi: "",
+        source: "dict",
+      });
+
+    const tokens: AnnotatedToken[] = [
+      {
+        text: "Essen",
+        is_noun: false,
+        lemma: "Essen",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+      {
+        text: "essen",
+        is_noun: false,
+        lemma: "essen",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+    ];
+
+    render(
+      <GermanAnnotatedText tokens={tokens} sentenceDe="Wir Essen essen." />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Essen" }));
+    expect(await screen.findByText("food")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "essen" }));
+    expect(await screen.findByText("to eat")).toBeInTheDocument();
+    expect(client.lookupWord).toHaveBeenCalledTimes(2);
+  });
 });

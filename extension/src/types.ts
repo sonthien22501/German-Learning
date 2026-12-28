@@ -126,6 +126,9 @@ export interface ExtensionSettings {
   fontSize: OverlayFontSize;
   placement: SubtitlePlacement;
   opacity: number;
+  distractionGateEnabled: boolean;
+  distractionPassMinutes: number;
+  readingImmersionEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -141,7 +144,63 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   fontSize: "md",
   placement: "below",
   opacity: 0.88,
+  distractionGateEnabled: true,
+  distractionPassMinutes: 15,
+  readingImmersionEnabled: true,
 };
+
+export interface HabitQuizCard {
+  id: string;
+  vocab_id?: string;
+  prompt_type?: string;
+  lemma: string;
+  article: GermanArticle;
+  plural: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+  prompt: string;
+  options: string[];
+  correct_answer: string;
+  stage_code?: string;
+}
+
+export interface HabitQuizResponse {
+  cards: HabitQuizCard[];
+  source: "backend" | "offline";
+}
+
+export interface HabitWordlistEntry {
+  lemma: string;
+  article: GermanArticle;
+  plural: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en?: string;
+  example_vi?: string;
+}
+
+export interface HabitWordlistResponse {
+  words: HabitWordlistEntry[];
+  source: "backend" | "offline";
+}
+
+export interface HabitCompleteRequest {
+  vocab_ids?: string[];
+  completed_count: number;
+  correct_count: number;
+  source?: string;
+  host: string;
+  pass_minutes: number;
+}
+
+export interface HabitCompleteResponse {
+  recorded: boolean;
+  pass_until?: number;
+}
 
 export type BackgroundRequest =
   | { type: "HEALTH_CHECK"; backendUrl?: string }
@@ -171,6 +230,21 @@ export type BackgroundRequest =
       sentence_de?: string;
       sentence_en?: string;
       sentence_vi?: string;
+    }
+  | {
+      type: "FETCH_HABIT_QUIZ";
+      backendUrl?: string;
+      limit?: number;
+    }
+  | {
+      type: "COMPLETE_HABIT_QUIZ";
+      backendUrl?: string;
+      payload: HabitCompleteRequest;
+    }
+  | {
+      type: "FETCH_WORDLIST";
+      backendUrl?: string;
+      limit?: number;
     };
 
 export type BackgroundResponse<T = unknown> =

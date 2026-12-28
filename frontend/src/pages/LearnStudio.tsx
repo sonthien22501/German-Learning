@@ -11,14 +11,17 @@ import {
   Volume2,
 } from "lucide-react";
 import {
+  annotateText,
   expandStageVocab,
   getCurriculum,
   getImmersionDigest,
   getStages,
-  getTtsUrl,
   promoteImmersionWords,
 } from "../api/client";
+import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
+import { playGermanTts } from "../utils/tts";
 import type {
+  AnnotatedToken,
   CurriculumResponse,
   ImmersionDigestResponse,
   ImmersionVocabWord,
@@ -49,8 +52,46 @@ const EXPAND_TOPICS = [
   "Conversation",
 ] as const;
 
-type StudyView = "guided" | "grammar" | "vocab" | "videos";
+type StudyView = "guided" | "grammar" | "vocab" | "videos" | "reader";
 type GuidedStep = "teach" | "remember" | "exercise";
+
+const SURVIVAL_SCENARIOS: Array<{
+  id: string;
+  label: string;
+  level: string;
+  text: string;
+}> = [
+  {
+    id: "supermarket",
+    label: "Supermarket checkout",
+    level: "A1",
+    text: "Guten Tag! Brauchen Sie eine Tüte? Nein danke, ich habe einen Rucksack. Das macht zusammen 14,80 Euro. Kann ich mit Karte zahlen? Ja, natürlich. Möchten Sie den Kassenbon? Nein, vielen Dank. Schönen Tag noch!",
+  },
+  {
+    id: "landlord",
+    label: "Landlord email",
+    level: "A2",
+    text: "Sehr geehrte Damen und Herren, seit gestern funktioniert die Heizung in meiner Wohnung nicht mehr. Es ist sehr kalt im Wohnzimmer. Könnten Sie bitte bald einen Techniker schicken? Ich bin morgen ab 15 Uhr zu Hause. Mit freundlichen Grüßen, Minh",
+  },
+  {
+    id: "krankmeldung",
+    label: "Krankmeldung message",
+    level: "A2/B1",
+    text: "Hallo Team, ich bin heute leider krank und habe Fieber. Ich gehe gleich zum Arzt und schicke euch die Arbeitsunfähigkeitsbescheinigung bis zum Mittag. Wichtige Aufgaben kann ich ab Donnerstag wieder übernehmen. Danke für euer Verständnis!",
+  },
+  {
+    id: "behoerdenbrief",
+    label: "Behördenbrief notice",
+    level: "B1",
+    text: "Sehr geehrte Antragstellerin, sehr geehrter Antragsteller, zu Ihrem Bescheid fehlen noch zwei Unterlagen: die Meldebescheinigung und der aktuelle Mietvertrag. Bitte reichen Sie diese Dokumente innerhalb der Frist von 14 Tagen ein. Gegen diesen Bescheid können Sie innerhalb eines Monats Widerspruch einlegen.",
+  },
+  {
+    id: "interview",
+    label: "Job interview email",
+    level: "B1/B2",
+    text: "Guten Tag, vielen Dank für Ihre Bewerbung und den ausführlichen Lebenslauf. Wir möchten Sie herzlich zu einem Vorstellungsgespräch am Dienstag um 10 Uhr einladen. Bitte geben Sie uns bis Freitag eine kurze Rückmeldung, ob der Termin für Sie passt. Wir freuen uns auf das Gespräch!",
+  },
+];
 
 interface LearnStudioProps {
   activeStage: string;
@@ -63,11 +104,7 @@ interface LearnStudioProps {
 }
 
 function playTts(text: string, rate = 1.0): void {
-  if (typeof Audio === "undefined" || !text.trim()) return;
-  const audio = new Audio(getTtsUrl(text, rate));
-  void audio.play().catch(() => {
-    // ignore autoplay or offline audio failures gracefully
-  });
+  playGermanTts(text, rate);
 }
 
 function getPosHint(pos: string): string {
@@ -114,6 +151,54 @@ export function LearnStudio({
   const [selectedVideoId, setSelectedVideoId] = useState<string>("");
   const [promotingTop, setPromotingTop] = useState(false);
   const [savingWordKey, setSavingWordKey] = useState<string | null>(null);
+
+  // Daily Survival & Email Reader state
+  const [readerText, setReaderText] = useState<string>(
+    SURVIVAL_SCENARIOS[0].text,
+  );
+  const [readerTokens, setReaderTokens] = useState<AnnotatedToken[] | null>(
+    null,
+  );
+  const [readerShowAll, setReaderShowAll] = useState(true);
+  const [readerLoading, setReaderLoading] = useState(false);
+  const [readerError, setReaderError] = useState<string | null>(null);
+  const [readerPlayingRate, setReaderPlayingRate] = useState<1.0 | 0.8 | null>(
+    null,
+  );
+
+  async function handleAnalyzeReader(textOverride?: string) {
+    const target = (textOverride ?? readerText).trim();
+    if (!target) {
+      setReaderError("Paste a German email, message, or dialogue first.");
+      return;
+    }
+    setReaderLoading(true);
+    setReaderError(null);
+    try {
+      const res = await annotateText(target);
+      setReaderTokens(res.tokens);
+    } catch (err) {
+      setReaderError(
+        err instanceof Error ? err.message : "Could not analyze German text.",
+      );
+    } finally {
+      setReaderLoading(false);
+    }
+  }
+
+  function handlePlayReader(rate: 1.0 | 0.8) {
+    const target = readerText.trim();
+    if (!target) return;
+    setReaderError(null);
+    setReaderPlayingRate(rate);
+    playGermanTts(target, rate, {
+      onEnd: () => setReaderPlayingRate(null),
+      onError: (msg) => {
+        setReaderPlayingRate(null);
+        setReaderError(msg);
+      },
+    });
+  }
 
   const resetGuidedRound = useCallback(() => {
     setGuidedStep("teach");
@@ -477,10 +562,19 @@ export function LearnStudio({
             >
               From your videos
             </button>
+            <button
+              type="button"
+              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-3 text-type-sm font-medium ${view === "reader" ? "bauhaus-btn-primary" : "border border-transparent"}`}
+              aria-pressed={view === "reader"}
+              onClick={() => setView("reader")}
+              style={view === "reader" ? undefined : { color: "var(--text)" }}
+            >
+              Survival & Email Reader
+            </button>
           </div>
         </div>
 
-        {view !== "videos" && (
+        {view !== "videos" && view !== "reader" && (
           <button
             type="button"
             className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-semibold"
@@ -492,7 +586,7 @@ export function LearnStudio({
         )}
       </div>
 
-      {curriculum && view !== "videos" && (
+      {curriculum && view !== "videos" && view !== "reader" && (
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="space-y-0.5">
             <h1 className="text-type-heading font-semibold">
@@ -514,7 +608,7 @@ export function LearnStudio({
         </div>
       )}
 
-      {error && view !== "videos" && (
+      {error && view !== "videos" && view !== "reader" && (
         <p
           role="alert"
           className="status-err m-0 rounded-md border px-4 py-3 text-type-sm"
@@ -523,7 +617,7 @@ export function LearnStudio({
         </p>
       )}
 
-      {loading && view !== "videos" && (
+      {loading && view !== "videos" && view !== "reader" && (
         <p className="text-type-body m-0" style={{ color: "var(--muted)" }}>
           Loading lessons for {activeStage}...
         </p>
@@ -1575,6 +1669,150 @@ export function LearnStudio({
               })}
             </div>
           )}
+        </div>
+      )}
+      {view === "reader" && (
+        <div className="space-y-5">
+          <div className="space-y-1">
+            <h1 className="text-type-heading font-semibold">
+              Survival & Email Reader
+            </h1>
+            <p
+              className="text-type-sm m-0 max-w-[65ch]"
+              style={{ color: "var(--muted)" }}
+            >
+              Decode German emails, messages, and daily dialogues with noun
+              genders, EN + VI lookup, audio playback, and one-click deck save.
+            </p>
+          </div>
+
+          <div
+            className="flex flex-wrap gap-2"
+            role="group"
+            aria-label="Real-world German scenarios"
+          >
+            {SURVIVAL_SCENARIOS.map((scenario) => {
+              const active = readerText.trim() === scenario.text.trim();
+              return (
+                <button
+                  key={scenario.id}
+                  className={`ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 text-type-sm font-medium ${active ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setReaderText(scenario.text);
+                    setReaderTokens(null);
+                    setReaderError(null);
+                  }}
+                >
+                  {scenario.label} ({scenario.level})
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="space-y-4 rounded-xl border p-5"
+            style={{
+              backgroundColor: "var(--surface)",
+              borderColor: "var(--border)",
+            }}
+          >
+            <div className="space-y-2">
+              <label
+                htmlFor="survival-reader-input"
+                className="text-type-sm block font-medium"
+                style={{ color: "var(--muted)" }}
+              >
+                Paste any German email, message, or text
+              </label>
+              <textarea
+                id="survival-reader-input"
+                rows={4}
+                value={readerText}
+                onChange={(e) => setReaderText(e.target.value)}
+                placeholder="Paste a German email, WhatsApp message, or letter..."
+                className="w-full rounded-md border px-3.5 py-2.5 text-type-body"
+                style={{
+                  backgroundColor: "var(--surface)",
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text)",
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={readerLoading}
+                onClick={() => void handleAnalyzeReader()}
+              >
+                {readerLoading ? "Analyzing..." : "Analyze & Read"}
+              </button>
+              <button
+                type="button"
+                className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                onClick={() => handlePlayReader(1.0)}
+              >
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {readerPlayingRate === 1.0 ? "Playing 1.0x" : "Listen 1.0x"}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                onClick={() => handlePlayReader(0.8)}
+              >
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {readerPlayingRate === 0.8 ? "Playing 0.8x" : "Slow 0.8x"}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                aria-pressed={readerShowAll}
+                onClick={() => setReaderShowAll((v) => !v)}
+              >
+                {readerShowAll ? "Articles: All" : "Articles: Omitted"}
+              </button>
+            </div>
+
+            {readerError && (
+              <p
+                role="alert"
+                className="status-err m-0 rounded-md border px-3.5 py-2.5 text-type-sm"
+              >
+                {readerError}
+              </p>
+            )}
+
+            {readerTokens && (
+              <div
+                className="space-y-2 border-t pt-4"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <p
+                  className="text-type-sm m-0 font-medium"
+                  style={{ color: "var(--muted)" }}
+                >
+                  Click any word for EN + VI meaning, audio, and 1-click Save.
+                </p>
+                <div
+                  className="rounded-lg px-4 py-4 text-type-body"
+                  style={{ backgroundColor: "var(--surface-subtle)" }}
+                >
+                  <GermanAnnotatedText
+                    tokens={readerTokens}
+                    showAllArticles={readerShowAll}
+                    sentenceDe={readerText}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

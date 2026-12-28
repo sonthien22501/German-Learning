@@ -53,14 +53,28 @@ const SPEAKING_SAMPLES = [
   "Der Zug fährt pünktlich um zehn Uhr ab.",
 ];
 
+const POPUP_STAGES = [
+  "A1.1",
+  "A1.2",
+  "A2.1",
+  "A2.2",
+  "B1.1",
+  "B1.2",
+  "B2.1",
+  "B2.2",
+] as const;
+
 export function App() {
-  const isPopup =
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("mode") === "popup";
+  const searchParams =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search)
+      : null;
+  const isPopup = searchParams?.get("mode") === "popup";
+  const stageParam = searchParams?.get("stage")?.trim() ?? "";
 
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
   const [tab, setTab] = useState<ActiveTab>("learn");
-  const [activeStage, setActiveStage] = useState("A1.1");
+  const [activeStage, setActiveStage] = useState(stageParam || "A1.1");
   const [practiceSource, setPracticeSource] = useState<PracticeSource>("stage");
   const [focusVocabIds, setFocusVocabIds] = useState<string[]>([]);
   const [examInitialMode, setExamInitialMode] =
@@ -74,13 +88,14 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    if (isPopup) return;
     let cancelled = false;
     void getStats()
       .then((data) => {
         if (!cancelled) {
           setStats(data);
-          setActiveStage(data.active_stage || "A1.1");
+          if (!stageParam) {
+            setActiveStage(data.active_stage || "A1.1");
+          }
         }
       })
       .catch(() => {
@@ -89,7 +104,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [isPopup]);
+  }, [stageParam]);
 
   function refreshStats() {
     void getStats()
@@ -119,22 +134,44 @@ export function App() {
           <span className="font-display text-type-body font-bold tracking-tight">
             DeutschCompanion
           </span>
-          <button
-            className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md"
-            type="button"
-            onClick={toggleTheme}
-            aria-label={
-              theme === "light"
-                ? "Switch to dark theme"
-                : "Switch to light theme"
-            }
-          >
-            {theme === "light" ? (
-              <Moon className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Sun className="h-4 w-4" aria-hidden="true" />
-            )}
-          </button>
+          <div className="flex items-center gap-2">
+            <label htmlFor="popup-stage-select" className="sr-only">
+              Stage
+            </label>
+            <select
+              id="popup-stage-select"
+              value={activeStage}
+              onChange={(e) => setActiveStage(e.target.value)}
+              className="min-h-11 cursor-pointer rounded-md border px-2.5 text-type-sm font-medium"
+              style={{
+                backgroundColor: "var(--surface)",
+                borderColor: "var(--border-strong)",
+                color: "var(--text)",
+              }}
+            >
+              {POPUP_STAGES.map((stage) => (
+                <option key={stage} value={stage}>
+                  {stage}
+                </option>
+              ))}
+            </select>
+            <button
+              className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md"
+              type="button"
+              onClick={toggleTheme}
+              aria-label={
+                theme === "light"
+                  ? "Switch to dark theme"
+                  : "Switch to light theme"
+              }
+            >
+              {theme === "light" ? (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Sun className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </header>
         <main>
           <PopupMode activeStage={activeStage} />

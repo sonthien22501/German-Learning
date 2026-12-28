@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.knowledge_seed import seed_knowledge_and_resources
 from app.seed_data import EXERCISE_TEMPLATES, GRAMMAR_CONCEPTS, STAGES, VOCAB_ITEMS
+from app.survival_seed import seed_survival_pack
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS stages (
@@ -273,9 +274,9 @@ CREATE TABLE IF NOT EXISTS learning_resources (
 def get_connection(db_path: str | Path) -> sqlite3.Connection:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), check_same_thread=False)
+    conn = sqlite3.connect(str(path), check_same_thread=False, timeout=5.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
@@ -283,6 +284,7 @@ def get_connection(db_path: str | Path) -> sqlite3.Connection:
 def init_db(db_path: str | Path) -> None:
     conn = get_connection(db_path)
     try:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA_SQL)
         conn.execute(
             """
@@ -405,4 +407,5 @@ def seed_database(conn: sqlite3.Connection) -> None:
         """
     )
     seed_knowledge_and_resources(conn)
+    seed_survival_pack(conn)
     conn.commit()

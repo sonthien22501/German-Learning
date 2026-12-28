@@ -102,6 +102,44 @@ def normalize_german_answer(text: str) -> str:
     return cleaned
 
 
+_BRACKET_CHIPS_RE = re.compile(r"\[[^\]]+\]")
+
+
+def shuffle_sentence_options(
+    options: list[str],
+    expected_answer: str = "",
+    rng: random.Random | None = None,
+) -> list[str]:
+    """Shuffle sentence_order word chips so they never match the solved order."""
+    result = list(options)
+    if len(result) <= 1 or len(set(result)) <= 1:
+        return result
+
+    forbidden = expected_answer.strip() if expected_answer.strip() else " ".join(options).strip()
+    chooser = rng if rng is not None else random.Random()
+    for _ in range(12):
+        chooser.shuffle(result)
+        if " ".join(result).strip() != forbidden and result != options:
+            return result
+
+    # Deterministic fallback when repeated shuffles collide with solved order
+    rotated = result[1:] + result[:1]
+    if " ".join(rotated).strip() != forbidden:
+        return rotated
+    for idx in range(1, len(result)):
+        if result[idx] != result[0]:
+            result[0], result[idx] = result[idx], result[0]
+            return result
+    return result
+
+
+def _replace_prompt_chips(prompt_de: str, shuffled_options: list[str]) -> str:
+    replacement = f"[{' / '.join(shuffled_options)}]"
+    if _BRACKET_CHIPS_RE.search(prompt_de):
+        return _BRACKET_CHIPS_RE.sub(replacement, prompt_de, count=1)
+    return prompt_de
+
+
 def _get_hash_counts(conn: sqlite3.Connection) -> dict[str, int]:
     rows = conn.execute(
         "SELECT question_hash, COUNT(*) AS cnt FROM exercise_history GROUP BY question_hash"
@@ -230,15 +268,15 @@ def _build_dynamic_variant(
             elif ex_type == "sentence_order":
                 words = [w.strip(".,!?;:") for w in example_de.split() if w.strip(".,!?;:")]
                 if len(words) >= 3:
-                    shuffled = list(words)
-                    rng.shuffle(shuffled)
+                    expected = " ".join(words)
+                    shuffled = shuffle_sentence_options(words, expected_answer=expected, rng=rng)
                     candidates.append(
                         {
                             "exercise_type": "sentence_order",
                             "prompt_de": f"Ordnen Sie: [{' / '.join(shuffled)}]",
                             "prompt_en": f"Arrange the words to say: '{example_en}'",
                             "prompt_vi": f"Sắp xếp các từ để diễn đạt: '{example_vi}'",
-                            "expected_answer": " ".join(words),
+                            "expected_answer": expected,
                             "expected_hint": f"Starts with '{words[0]}'",
                             "options": shuffled,
                         }
@@ -334,14 +372,14 @@ def _build_dynamic_variant(
                     words = [w.strip(".,!?;:") for w in example_de.split() if w.strip(".,!?;:")]
                     if len(words) < 3:
                         continue
-                    shuffled = list(words)
-                    rng.shuffle(shuffled)
+                    expected = " ".join(words)
+                    shuffled = shuffle_sentence_options(words, expected_answer=expected, rng=rng)
                     cand = {
                         "exercise_type": "sentence_order",
                         "prompt_de": f"Ordnen Sie: [{' / '.join(shuffled)}]",
                         "prompt_en": f"Arrange the words to say: '{example_en}'",
                         "prompt_vi": f"Sắp xếp các từ để diễn đạt: '{example_vi}'",
-                        "expected_answer": " ".join(words),
+                        "expected_answer": expected,
                         "expected_hint": f"Starts with '{words[0]}'",
                         "options": shuffled,
                     }
@@ -483,7 +521,11 @@ def _pick_static_template(
         if q_hash in excluded_hashes or cnt >= 2:
             continue
         t["question_hash"] = q_hash
-        t["options"] = json.loads(t.get("options_json") or "[]")
+        opts = json.loads(t.get("options_json") or "[]")
+        if t["exercise_type"] == "sentence_order" and len(opts) > 1:
+            opts = shuffle_sentence_options(opts, expected_answer=t["expected_answer"])
+            t["prompt_de"] = _replace_prompt_chips(t["prompt_de"], opts)
+        t["options"] = opts
         viable.append((cnt, t))
 
     if not viable:

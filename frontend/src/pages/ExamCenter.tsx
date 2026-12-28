@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Award, CheckCircle2, XCircle } from "lucide-react";
+import { Award, CheckCircle2, Delete, RotateCcw, XCircle } from "lucide-react";
 import { startExam, submitExam } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
 import { UmlautBar } from "../components/UmlautBar";
@@ -329,6 +329,8 @@ export function ExamCenter({
                 q.options.length > 0 &&
                 (q.exercise_type === "article_gender" ||
                   q.exercise_type === "grammar_cloze");
+              const isOrderMode =
+                q.exercise_type === "sentence_order" && q.options.length > 0;
 
               return (
                 <div
@@ -409,35 +411,100 @@ export function ExamCenter({
                       })}
                     </div>
                   ) : (
-                    <div>
-                      <label
-                        htmlFor={`exam-q-${q.question_id}`}
-                        className="sr-only"
-                      >
-                        Answer for question {idx + 1}
-                      </label>
-                      <input
-                        ref={(el) => {
-                          inputRefs.current[q.question_id] = el;
-                        }}
-                        id={`exam-q-${q.question_id}`}
-                        type="text"
-                        value={currentVal}
-                        onFocus={() => setFocusedQuestionId(q.question_id)}
-                        onChange={(e) =>
-                          setAnswers((prev) => ({
-                            ...prev,
-                            [q.question_id]: e.target.value,
-                          }))
-                        }
-                        placeholder="Type your answer..."
-                        className="w-full rounded-md border px-3 py-2.5 text-type-body"
-                        style={{
-                          backgroundColor: "var(--surface)",
-                          borderColor: "var(--border-strong)",
-                          color: "var(--text)",
-                        }}
-                      />
+                    <div className="space-y-3">
+                      {isOrderMode && (
+                        <div
+                          className="flex flex-wrap gap-2"
+                          role="group"
+                          aria-label={`Word chips for question ${idx + 1}`}
+                        >
+                          {q.options.map((word, wordIdx) => (
+                            <button
+                              className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                              key={`${word}-${wordIdx}`}
+                              type="button"
+                              onClick={() =>
+                                setAnswers((prev) => {
+                                  const existing = (
+                                    prev[q.question_id] ?? ""
+                                  ).trim();
+                                  return {
+                                    ...prev,
+                                    [q.question_id]: existing
+                                      ? `${existing} ${word}`
+                                      : word,
+                                  };
+                                })
+                              }
+                            >
+                              {word}
+                            </button>
+                          ))}
+                          <button
+                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                            type="button"
+                            onClick={() =>
+                              setAnswers((prev) => {
+                                const parts = (prev[q.question_id] ?? "")
+                                  .trim()
+                                  .split(/\s+/)
+                                  .filter(Boolean);
+                                parts.pop();
+                                return {
+                                  ...prev,
+                                  [q.question_id]: parts.join(" "),
+                                };
+                              })
+                            }
+                          >
+                            <Delete className="h-4 w-4" aria-hidden="true" />
+                            <span>Backspace</span>
+                          </button>
+                          <button
+                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                            type="button"
+                            onClick={() =>
+                              setAnswers((prev) => ({
+                                ...prev,
+                                [q.question_id]: "",
+                              }))
+                            }
+                          >
+                            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                            <span>Clear</span>
+                          </button>
+                        </div>
+                      )}
+                      <div>
+                        <label
+                          htmlFor={`exam-q-${q.question_id}`}
+                          className="sr-only"
+                        >
+                          Answer for question {idx + 1}
+                        </label>
+                        <input
+                          ref={(el) => {
+                            inputRefs.current[q.question_id] = el;
+                          }}
+                          id={`exam-q-${q.question_id}`}
+                          type="text"
+                          value={currentVal}
+                          onFocus={() => setFocusedQuestionId(q.question_id)}
+                          onChange={(e) =>
+                            setAnswers((prev) => ({
+                              ...prev,
+                              [q.question_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Type your answer..."
+                          className="w-full rounded-md border px-3 py-2.5 text-type-body"
+                          style={{
+                            backgroundColor: "var(--surface)",
+                            borderColor: "var(--border-strong)",
+                            color: "var(--text)",
+                          }}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

@@ -79,8 +79,11 @@ deutsch-companion/
 - `POST /api/exams/{exam_id}/submit` `{answers: [{question_id, answer}]}` -> `{exam_id, score_pct, passed, unlocked_next_stage, results: [...]}`
 - `POST /api/speaking/evaluate` (multipart `audio` + `target_text`, or JSON `{target_text, spoken_text}` for deterministic test/fallback) -> `{overall_score, transcript, words: [{target, spoken, status, tip_en, tip_vi}], summary_en, summary_vi}`
 - `GET /api/tts?text=...&rate=1.0` -> `audio/wav` (macOS `say -v Anna` via `ffmpeg`)
-- `GET /api/daemon/ticker` -> `{vocab_id, article, lemma, plural, en, vi, stage, example_de, example_en, example_vi, tip?}`
-- `POST /api/daemon/snooze` `{minutes, words_completed}` -> `{snoozed_until, accepted, required_words}`
+- `GET /api/daemon/ticker` -> `{vocab_id, article, lemma, plural, en, vi, stage, example_de, example_en, example_vi, tip?, snoozed_until, words_completed_since_snooze, required_snooze_words}`
+- `POST /api/daemon/snooze` `{minutes, words_completed}` -> `{snoozed_until, accepted, words_completed, required_words}` (server-enforced via `daemon_state.words_completed_since_snooze`)
+- `GET /api/habit/quiz?limit=3&stage=` -> `{items: [...], cards: [...], count}` (prioritizes learned SRS + media-seen words, fallback A1–B2 daily survival pack)
+- `POST /api/habit/complete` `{vocab_ids, correct_count, source}` -> `{updated_count, words_completed_since_snooze, required_snooze_words, source}`
+- `GET /api/habit/wordlist?limit=80&stage=` -> `{items: [...], count}` (inline webpage/email reading immersion wordlist)
 - `GET /api/stats` -> `{today_completed, total_completed, mastered_concepts, total_concepts, active_stage, weak_concepts: [...]}`
 - `POST /api/subtitles/enrich` `{video_id?, video_title?, cues: [{index, start_ms, end_ms, text_de, text_en?, text_vi?, source_lang?}], include_translations?}` (max 100 cues; supports DE/EN/VI/auto -> German immersion + passive immersion vocab mining) -> `{video_id, gemini_enabled, cues: [{..., translation_source, tokens: [...]}]}`
 - `POST /api/lookup` `{word, sentence_de?, sentence_en?, sentence_vi?}` -> `{word, lemma, pos, article, plural, en, vi, note_en, note_vi, source}` (SQLite-cached any-word contextual dictionary)
@@ -105,4 +108,5 @@ deutsch-companion/
 - [x] **M1.3**: Native Swift macOS Daemon (`macos-daemon/`) — Game-aware triggers, menu-bar ticker, corner HUD, `launchd` install scripts
 - [x] **M2**: Brave YouTube 3-Language Parallel Subtitles Extension (`extension/`) + Backend Subtitle Enrichment & Vocab Save API
 - [x] **M3**: PDF Textbook Ingestor (`A1.1.pdf`–`B1.2.pdf`, `Grammatikaktiv.pdf` — page-by-page zero-skip ledger, CLI, API & Web UI)
-- [x] **M4**: German Knowledge Hub (42 DE/EN/VI tips, grammar hacks, false friends, fun facts & culture notes + personal notes CRUD), Random Spotlight (Practice, Popup & Daemon ticker), and 25 Curated Grammar/Vocab/Immersion Resources alongside Textbooks
+- [x] **M4**: German Knowledge Hub (46 DE/EN/VI tips, grammar hacks, false friends, fun facts, Vietnamese phonetic bridges & email/chat guides + personal notes CRUD), Random Spotlight (Practice, Popup & Daemon ticker), and 25 Curated Grammar/Vocab/Immersion Resources alongside Textbooks
+- [x] **M5**: Zero-Bug Full-Repo Audit Hardening (20 fixes across Backend, Frontend, Extension, and Swift Daemon), Habit-Forcing Distraction Interrupter Gate (Facebook/Reddit/TikTok/X/Shorts 2-word quiz unlock), Webpage/Email/Chat Reading Immersion (`Alt+Click` pronunciation + inline hints), No-Subtitle YouTube Active Study Mode, and A0→B2 Daily Survival & Email Reader Studio

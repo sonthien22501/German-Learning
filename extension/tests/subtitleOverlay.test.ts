@@ -797,4 +797,75 @@ describe("SubtitleOverlay", () => {
 
     overlay.destroy();
   });
+
+  it("renders No-Captions Active Study Mode with Listen, Test Me inline quiz, Save, and Next Card", async () => {
+    const onSpeak = vi.fn().mockResolvedValue(undefined);
+    const onSaveStudyCard = vi.fn().mockResolvedValue({ already_saved: false });
+    const onNextStudyCard = vi.fn();
+
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak,
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+      onSaveStudyCard,
+      onNextStudyCard,
+    });
+    const root = (parent.firstElementChild as HTMLElement).shadowRoot!;
+
+    overlay.setStudyMode({
+      id: "study-1",
+      lemma: "Termin",
+      article: "der",
+      plural: "die Termine",
+      en: "appointment",
+      vi: "lịch hẹn",
+      example_de: "Ich habe morgen einen Termin.",
+      example_en: "I have an appointment tomorrow.",
+      example_vi: "Ngày mai tôi có lịch hẹn.",
+      prompt: 'What does "der Termin" mean?',
+      options: ["appointment", "key", "bill", "work"],
+      correct_answer: "appointment",
+    });
+
+    expect(root.textContent).toContain(
+      "No captions on this video — Daily German Micro-Card",
+    );
+    expect(root.textContent).toContain("Termin");
+    expect(root.textContent).toContain("lịch hẹn");
+
+    (root.querySelector(".dc-study-listen") as HTMLButtonElement).click();
+    expect(onSpeak).toHaveBeenCalledWith("der Termin", 1.0);
+
+    // Toggle inline Test Me 4-option check
+    (root.querySelector(".dc-study-test") as HTMLButtonElement).click();
+    const opts = Array.from(
+      root.querySelectorAll(".dc-study-option"),
+    ) as HTMLButtonElement[];
+    expect(opts).toHaveLength(4);
+
+    // Wrong option shows feedback
+    const wrongBtn = opts.find((b) => b.textContent === "bill")!;
+    wrongBtn.click();
+    expect(root.querySelector(".dc-study-feedback")?.textContent).toContain(
+      "Try again",
+    );
+
+    // Right option confirms answer
+    const rightBtn = opts.find((b) => b.textContent === "appointment")!;
+    rightBtn.click();
+    expect(root.querySelector(".dc-study-feedback")?.textContent).toContain(
+      "Correct",
+    );
+
+    (root.querySelector(".dc-study-save") as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(onSaveStudyCard).toHaveBeenCalledTimes(1);
+
+    (root.querySelector(".dc-study-next") as HTMLButtonElement).click();
+    expect(onNextStudyCard).toHaveBeenCalledTimes(1);
+
+    overlay.destroy();
+  });
 });

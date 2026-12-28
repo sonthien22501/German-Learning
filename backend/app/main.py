@@ -18,6 +18,11 @@ from app.nlp.german_tagger import annotate_german_text
 from app.services.exam_service import start_exam, submit_exam
 from app.services.exercise_engine import get_next_exercise, submit_exercise
 from app.services.gemini_client import GeminiClient
+from app.services.habit_service import (
+    complete_habit_quiz,
+    get_habit_quiz,
+    get_habit_wordlist,
+)
 from app.services.immersion_service import (
     get_immersion_digest,
     promote_immersion_words,
@@ -44,6 +49,7 @@ from app.services.pdf_ingestor import (
     ingest_book_batch,
 )
 from app.services.pronunciation import (
+    NoASREngineError,
     evaluate_pronunciation,
     synthesize_german_tts,
     whisper_available,
@@ -130,6 +136,15 @@ class ExamSubmitRequest(BaseModel):
 class SnoozeRequest(BaseModel):
     minutes: int = Field(default=30, ge=1, le=240)
     words_completed: int = Field(default=0, ge=0)
+
+
+class HabitCompleteRequest(BaseModel):
+    vocab_ids: list[str] = Field(default_factory=list)
+    correct_count: int = Field(default=0, ge=0, le=20)
+    source: str | None = None
+    host: str | None = None
+    completed_count: int | None = None
+    pass_minutes: int | None = None
 
 
 class SubtitleCueInput(BaseModel):
@@ -467,6 +482,7 @@ async def api_speaking_evaluate(request: Request) -> dict[str, Any]:
     spoken_text: str | None = None
     audio_bytes: bytes | None = None
     filename = "audio.webm"
+    audio_content_type: str | None = None
 
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -478,6 +494,7 @@ async def api_speaking_evaluate(request: Request) -> dict[str, Any]:
         if audio_field is not None and hasattr(audio_field, "read"):
             audio_bytes = await audio_field.read()
             filename = getattr(audio_field, "filename", None) or "audio.webm"
+            audio_content_type = getattr(audio_field, "content_type", None)
             if not audio_bytes and spoken_text is None:
                 raise HTTPException(status_code=400, detail="Uploaded audio file is empty")
     else:
@@ -495,9 +512,12 @@ async def api_speaking_evaluate(request: Request) -> dict[str, Any]:
             spoken_text=spoken_text,
             audio_bytes=audio_bytes,
             filename=filename,
+            content_type=audio_content_type,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except NoASREngineError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.get("/api/tts")
@@ -517,16 +537,29 @@ def api_tts(
 @app.get("/api/daemon/ticker")
 def api_daemon_ticker() -> dict[str, Any]:
     with _open_db() as conn:
-        vocab_rows = conn.execute(
-            "SELECT * FROM vocab_items WHERE pos = 'noun' AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY stage_code, lemma"
-        ).fetchall()
-        if not vocab_rows:
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM vocab_items WHERE pos = 'noun' AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '')"
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row is not None else 0
+        if total == 0:
             raise HTTPException(status_code=404, detail="No vocabulary items available")
 
-        state = conn.execute("SELECT ticker_index FROM daemon_state WHERE id = 1").fetchone()
+        state = conn.execute(
+            "SELECT ticker_index, snoozed_until, words_completed_since_snooze FROM daemon_state WHERE id = 1"
+        ).fetchone()
         idx = int(state["ticker_index"]) if state is not None else 0
-        item = vocab_rows[idx % len(vocab_rows)]
-        next_idx = (idx + 1) % len(vocab_rows)
+        snoozed_until = state["snoozed_until"] if state is not None else None
+        words_completed_since_snooze = (
+            int(state["words_completed_since_snooze"] or 0) if state is not None else 0
+        )
+        offset = idx % total
+        item = conn.execute(
+            "SELECT * FROM vocab_items WHERE pos = 'noun' AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY stage_code, lemma LIMIT 1 OFFSET ?",
+            (offset,),
+        ).fetchone()
+        if item is None:
+            raise HTTPException(status_code=404, detail="No vocabulary items available")
+        next_idx = (idx + 1) % total
         conn.execute(
             "UPDATE daemon_state SET ticker_index = ?, updated_at = ? WHERE id = 1",
             (next_idx, datetime.now(timezone.utc).isoformat()),
@@ -558,21 +591,31 @@ def api_daemon_ticker() -> dict[str, Any]:
             "example_en": item["example_en"],
             "example_vi": item["example_vi"],
             "tip": tip_payload,
+            "snoozed_until": snoozed_until,
+            "words_completed_since_snooze": words_completed_since_snooze,
+            "required_snooze_words": REQUIRED_SNOOZE_WORDS,
         }
 
 
 @app.post("/api/daemon/snooze")
 def api_daemon_snooze(payload: SnoozeRequest) -> dict[str, Any]:
-    if payload.words_completed < REQUIRED_SNOOZE_WORDS:
-        return {
-            "snoozed_until": None,
-            "accepted": False,
-            "required_words": REQUIRED_SNOOZE_WORDS,
-        }
-
     now = datetime.now(timezone.utc)
-    snoozed_until = (now + timedelta(minutes=payload.minutes)).isoformat()
     with _open_db() as conn:
+        state_row = conn.execute(
+            "SELECT words_completed_since_snooze FROM daemon_state WHERE id = 1"
+        ).fetchone()
+        effective_completed = (
+            int(state_row["words_completed_since_snooze"] or 0) if state_row is not None else 0
+        )
+        if effective_completed < REQUIRED_SNOOZE_WORDS:
+            return {
+                "snoozed_until": None,
+                "accepted": False,
+                "words_completed": effective_completed,
+                "required_words": REQUIRED_SNOOZE_WORDS,
+            }
+
+        snoozed_until = (now + timedelta(minutes=payload.minutes)).isoformat()
         conn.execute(
             """
             UPDATE daemon_state
@@ -585,8 +628,40 @@ def api_daemon_snooze(payload: SnoozeRequest) -> dict[str, Any]:
     return {
         "snoozed_until": snoozed_until,
         "accepted": True,
+        "words_completed": effective_completed,
         "required_words": REQUIRED_SNOOZE_WORDS,
     }
+
+
+@app.get("/api/habit/quiz")
+def api_habit_quiz(
+    count: int | None = Query(default=None, ge=1, le=20),
+    limit: int | None = Query(default=None, ge=1, le=20),
+    stage: str | None = Query(default=None),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return get_habit_quiz(conn, count=limit or count or 3, stage=stage or None)
+
+
+@app.post("/api/habit/complete")
+def api_habit_complete(payload: HabitCompleteRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        return complete_habit_quiz(
+            conn,
+            vocab_ids=payload.vocab_ids,
+            correct_count=payload.correct_count,
+            required_snooze_words=REQUIRED_SNOOZE_WORDS,
+            source=payload.host or payload.source or "habit",
+        )
+
+
+@app.get("/api/habit/wordlist")
+def api_habit_wordlist(
+    limit: int = Query(default=80, ge=1, le=200),
+    stage: str | None = Query(default=None),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return get_habit_wordlist(conn, limit=limit, stage=stage or None)
 
 
 @app.get("/api/stats")

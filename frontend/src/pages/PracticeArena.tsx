@@ -106,6 +106,7 @@ export function PracticeArena({
   const [sessionCount, setSessionCount] = useState(0);
   const [sessionCorrect, setSessionCorrect] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const submittedSpeakingIdRef = useRef<string | null>(null);
 
   const hasFocusVocab = Boolean(focusVocabIds && focusVocabIds.length > 0);
   const focusVocabKey = hasFocusVocab ? focusVocabIds!.join(",") : "";
@@ -117,6 +118,7 @@ export function PracticeArena({
     setAnswer("");
     setShowHint(false);
     setShowRule(false);
+    submittedSpeakingIdRef.current = null;
     try {
       const types = selectedType === "all" ? undefined : [selectedType];
       const next = focusVocabKey
@@ -162,7 +164,7 @@ export function PracticeArena({
   }
 
   async function handleSubmit() {
-    if (!exercise || !answer.trim()) return;
+    if (!exercise || result !== null || !answer.trim()) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -433,9 +435,32 @@ export function PracticeArena({
             <SpeakingLab
               targetText={exercise.prompt_de}
               onResult={(res) => {
+                if (submittedSpeakingIdRef.current === exercise.exercise_id) {
+                  return;
+                }
+                submittedSpeakingIdRef.current = exercise.exercise_id;
+                const passed = res.overall_score >= 60;
                 setSessionCount((c) => c + 1);
-                if (res.overall_score >= 80) setSessionCorrect((c) => c + 1);
-                onExerciseCompleted?.(res.overall_score >= 80);
+                if (passed) setSessionCorrect((c) => c + 1);
+                onExerciseCompleted?.(passed);
+                void submitExercise({
+                  exercise_id: exercise.exercise_id,
+                  question_hash: exercise.question_hash,
+                  concept_id: exercise.concept_id,
+                  vocab_id: exercise.vocab_id,
+                  answer: passed ? exercise.prompt_de : res.transcript || "",
+                })
+                  .then((submitted) => {
+                    setResult(submitted);
+                  })
+                  .catch((err) => {
+                    submittedSpeakingIdRef.current = null;
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : "Could not record speaking score.",
+                    );
+                  });
               }}
             />
           ) : (
@@ -626,7 +651,7 @@ export function PracticeArena({
                 className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
                 type="button"
                 onClick={() => void handleSubmit()}
-                disabled={submitting || !answer.trim()}
+                disabled={submitting || result !== null || !answer.trim()}
               >
                 <span>{submitting ? "Checking..." : "Check answer"}</span>
               </button>

@@ -13,6 +13,7 @@ vi.mock("../api/client", async () => {
     getImmersionDigest: vi.fn(),
     promoteImmersionWords: vi.fn(),
     expandStageVocab: vi.fn(),
+    annotateText: vi.fn(),
   };
 });
 
@@ -388,5 +389,81 @@ describe("LearnStudio", () => {
     await waitFor(() => {
       expect(onStartPractice).toHaveBeenCalledWith("A1.1", "youtube");
     });
+  });
+
+  it("opens Survival & Email Reader, annotates pasted German emails via /api/annotate, and plays audio", async () => {
+    vi.mocked(client.annotateText).mockResolvedValueOnce({
+      text: "Die Frist endet morgen.",
+      tokens: [
+        {
+          text: "Die",
+          is_noun: false,
+          lemma: "die",
+          article: null,
+          plural: "",
+          omitted_article: false,
+          grammar_role: "case_article",
+          en: "",
+          vi: "",
+        },
+        {
+          text: "Frist",
+          is_noun: true,
+          lemma: "Frist",
+          article: "die",
+          plural: "die Fristen",
+          omitted_article: false,
+          grammar_role: "noun",
+          en: "deadline",
+          vi: "hạn chót",
+        },
+        {
+          text: "endet",
+          is_noun: false,
+          lemma: "enden",
+          article: null,
+          plural: "",
+          omitted_article: false,
+          grammar_role: null,
+          en: "ends",
+          vi: "kết thúc",
+        },
+      ],
+    });
+
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("Kaffee");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Survival & Email Reader" }),
+    );
+
+    const textarea = await screen.findByLabelText(
+      /Paste any German email, message, or text/i,
+    );
+    fireEvent.change(textarea, {
+      target: { value: "Die Frist endet morgen." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Analyze & Read" }));
+
+    await waitFor(() => {
+      expect(client.annotateText).toHaveBeenCalledWith(
+        "Die Frist endet morgen.",
+      );
+    });
+    expect(await screen.findByText("Frist")).toBeInTheDocument();
+    expect(screen.getByText("[die]")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Listen 1.0x" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Slow 0.8x" }),
+    ).toBeInTheDocument();
   });
 });
