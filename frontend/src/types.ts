@@ -212,6 +212,16 @@ export interface SpeakingEvaluateRequest {
   filename?: string;
 }
 
+export interface TickerTip {
+  id: string;
+  category: KnowledgeCategory;
+  title_en: string;
+  title_vi: string;
+  body_en: string;
+  body_vi: string;
+  example_de: string;
+}
+
 export interface TickerItem {
   vocab_id: string;
   article: GermanArticle | "";
@@ -223,6 +233,7 @@ export interface TickerItem {
   example_de: string;
   example_en: string;
   example_vi: string;
+  tip?: TickerTip | null;
 }
 
 export interface SnoozeResponse {
@@ -351,4 +362,121 @@ export interface TextbookIngestResponse {
   processed: number;
   results: Array<Omit<TextbookPageDetail, "concepts" | "vocab" | "exercises">>;
   book_summary: TextbookSummary;
+}
+
+export type KnowledgeCategory =
+  | "efficiency_tip"
+  | "grammar_hack"
+  | "false_friend"
+  | "fun_fact"
+  | "culture_note"
+  | "personal_note";
+
+export interface KnowledgeItem {
+  id: string;
+  category: KnowledgeCategory;
+  stage_code: string;
+  title_en: string;
+  title_vi: string;
+  body_en: string;
+  body_vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+  tags: string[];
+  is_builtin: boolean;
+  is_pinned: boolean;
+  created_at: string;
+  updated_at: string;
+  annotated_example?: AnnotatedToken[];
+}
+
+export interface KnowledgeListResponse {
+  total: number;
+  counts_by_category: Record<string, number>;
+  items: KnowledgeItem[];
+}
+
+export interface KnowledgeCreateRequest {
+  category?: KnowledgeCategory;
+  stage_code?: string;
+  title_en: string;
+  title_vi?: string;
+  body_en: string;
+  body_vi?: string;
+  example_de?: string;
+  example_en?: string;
+  example_vi?: string;
+  tags?: string[];
+  is_pinned?: boolean;
+}
+
+export interface KnowledgeUpdateRequest {
+  category?: KnowledgeCategory;
+  stage_code?: string;
+  title_en?: string;
+  title_vi?: string;
+  body_en?: string;
+  body_vi?: string;
+  example_de?: string;
+  example_en?: string;
+  example_vi?: string;
+  tags?: string[];
+  is_pinned?: boolean;
+}
+
+export type ResourceCategory =
+  "grammar" | "vocab" | "dictionary" | "listening" | "reading" | "exam";
+
+export interface LearningResource {
+  id: string;
+  category: ResourceCategory;
+  level_range: string;
+  title: string;
+  url: string;
+  description_en: string;
+  description_vi: string;
+  how_to_use_en: string;
+  how_to_use_vi: string;
+  is_free: boolean;
+  is_builtin: boolean;
+  is_bookmarked: boolean;
+  created_at: string;
+}
+
+export interface ResourceListResponse {
+  total: number;
+  counts_by_category: Record<string, number>;
+  resources: LearningResource[];
+}
+
+export interface ResourceCreateRequest {
+  category: ResourceCategory;
+  level_range?: string;
+  title: string;
+  url: string;
+  description_en: string;
+  description_vi?: string;
+  how_to_use_en?: string;
+  how_to_use_vi?: string;
+  is_free?: boolean;
+  is_bookmarked?: boolean;
+}
+
+export interface ResourceUpdateRequest {
+  category?: ResourceCategory;
+  level_range?: string;
+  title?: string;
+  url?: string;
+  description_en?: string;
+  description_vi?: string;
+  how_to_use_en?: string;
+  how_to_use_vi?: string;
+  is_free?: boolean;
+  is_bookmarked?: boolean;
+}
+
+export interface DeleteResponse {
+  deleted: boolean;
+  id: string;
 }

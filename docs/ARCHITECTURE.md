@@ -2,7 +2,7 @@
 
 ## Tech Stack & Surface Roles
 - **Local Brain (`backend/`)**: Python 3.13 + FastAPI + SQLite (`deutsch_companion.db`), managed via `uv`, port `127.0.0.1:8765`. Serves REST API + built frontend static bundle (`frontend/dist`) when present. Hybrid AI: local German `[der/die/das]` tagger + local Whisper/phonetic scorer + native macOS `say -v Anna` TTS (`ffmpeg` → WAV) + optional Gemini API (`GEMINI_API_KEY`) for dynamic exercise variants & DE/EN/VI explanations.
-- **Study & Exam Web UI (`frontend/`)**: Vite + React 19 + TypeScript + Tailwind CSS v4 (Surface Mode: **Operate**). Supports full studio view (Practice, Roadmap, Exam, Speaking, Textbooks zero-skip ledger) + compact popup view (`/?mode=popup`).
+- **Study & Exam Web UI (`frontend/`)**: Vite + React 19 + TypeScript + Tailwind CSS v4 (Surface Mode: **Operate**). Supports full studio view (Practice, Roadmap, Exam, Speaking, Textbooks + Grammar/Vocab Resources, Tips & Notes Knowledge Hub) + compact popup view (`/?mode=popup`) with live random tip spotlight.
 - **macOS Game-Aware Daemon (`macos-daemon/`)**: Native Swift 6 (`swift build -c release`), `NSStatusItem` menu-bar word ticker, fullscreen/game detector (`NSWorkspace` + `CGWindowListCopyWindowInfo`), click-through corner HUD pill, `WKWebView` popup window, and `launchd` (`KeepAlive: true`) auto-relaunch.
 - **Brave YouTube Extension (`extension/`)**: Manifest V3 TypeScript + Vite extension (`extension/dist/` loadable unpacked in `brave://extensions`). Overlays 3-language DE/VI/EN parallel subtitles inside `#movie_player` Shadow DOM with `[der/die/das]` noun badges, grammar highlights, click-to-inspect word popover, Anna TTS, and 1-click Save to Study Deck.
 - **PDF Textbook Ingestor (`backend/app/services/pdf_ingestor.py`, `backend/app/cli_ingest.py`)**: Page-by-page zero-skip SQLite ledger (`textbook_sources`, `textbook_pages`, `textbook_extractions`) for `A1.1.pdf`–`B1.2.pdf` and `Grammatikaktiv.pdf` using PyMuPDF + native macOS Vision `de-DE` OCR / Tesseract fallback + optional Gemini Vision structured extraction.
@@ -33,20 +33,22 @@ deutsch-companion/
 │   │   ├── cli_ingest.py        # CLI scanner, batch PDF ingestor & zero-skip ledger verifier
 │   │   ├── db.py                # SQLite schema, connection helper, seed runner
 │   │   ├── seed_data.py         # A1.1..B2.2 stages, grammar concepts, vocab (DE/EN/VI)
+│   │   ├── knowledge_seed.py    # 42 DE/EN/VI tips/hacks/false-friends/fun-facts/culture + 25 curated resources
 │   │   ├── nlp/german_tagger.py # Noun [der/die/das] injector + grammar role highlighter
 │   │   └── services/
-│   │       ├── exercise_engine.py # Unlimited anti-repeat (<3) SM-2 exercise generator
-│   │       ├── exam_service.py    # Revision, Mock Exam & Limit-Test (skip-ahead >=80%)
-│   │       ├── pronunciation.py   # Whisper/phonetic diff scorer + macOS Anna TTS
-│   │       ├── subtitle_service.py # SQLite-cached 3-lang subtitle enrichment & vocab save
-│   │       ├── pdf_ingestor.py    # Zero-skip PDF textbook ingestor, OCR & provenance ledger
-│   │       └── gemini_client.py   # Optional Gemini API dynamic variants, translation & Vision
+│   │       ├── exercise_engine.py   # Unlimited anti-repeat (<3) SM-2 exercise generator
+│   │       ├── exam_service.py      # Revision, Mock Exam & Limit-Test (skip-ahead >=80%)
+│   │       ├── pronunciation.py     # Whisper/phonetic diff scorer + macOS Anna TTS
+│   │       ├── subtitle_service.py  # SQLite-cached 3-lang subtitle enrichment & vocab save
+│   │       ├── pdf_ingestor.py      # Zero-skip PDF textbook ingestor, OCR & provenance ledger
+│   │       ├── knowledge_service.py # Random tip spotlight, personal notes CRUD & resources directory
+│   │       └── gemini_client.py     # Optional Gemini API dynamic variants, translation & Vision
 │   └── tests/
 ├── frontend/
 │   ├── src/
 │   │   ├── api/client.ts        # Typed fetch client for 127.0.0.1:8765/api/*
-│   │   ├── components/          # GermanAnnotatedText, ExerciseCard, SpeakingLab, Nav
-│   │   └── pages/               # PracticeArena, Roadmap, ExamCenter, Textbooks, PopupMode
+│   │   ├── components/          # GermanAnnotatedText, SpeakingLab, UmlautBar, RandomTipSpotlight, ResourcesPanel
+│   │   └── pages/               # PracticeArena, Roadmap, ExamCenter, Textbooks, KnowledgeHub, PopupMode
 ├── extension/
 │   ├── manifest.json            # Brave/Chromium Manifest V3 config
 │   ├── scripts/build.mjs        # Self-contained MV3 bundle -> extension/dist/
@@ -77,7 +79,7 @@ deutsch-companion/
 - `POST /api/exams/{exam_id}/submit` `{answers: [{question_id, answer}]}` -> `{exam_id, score_pct, passed, unlocked_next_stage, results: [...]}`
 - `POST /api/speaking/evaluate` (multipart `audio` + `target_text`, or JSON `{target_text, spoken_text}` for deterministic test/fallback) -> `{overall_score, transcript, words: [{target, spoken, status, tip_en, tip_vi}], summary_en, summary_vi}`
 - `GET /api/tts?text=...&rate=1.0` -> `audio/wav` (macOS `say -v Anna` via `ffmpeg`)
-- `GET /api/daemon/ticker` -> `{vocab_id, article, lemma, plural, en, vi, stage, example_de, example_en, example_vi}`
+- `GET /api/daemon/ticker` -> `{vocab_id, article, lemma, plural, en, vi, stage, example_de, example_en, example_vi, tip?}`
 - `POST /api/daemon/snooze` `{minutes, words_completed}` -> `{snoozed_until, accepted, required_words}`
 - `GET /api/stats` -> `{today_completed, total_completed, mastered_concepts, total_concepts, active_stage, weak_concepts: [...]}`
 - `POST /api/subtitles/enrich` `{video_id?, cues: [{index, start_ms, end_ms, text_de, text_en?, text_vi?}], include_translations?}` (max 100 cues) -> `{video_id, gemini_enabled, cues: [{..., translation_source, tokens: [...]}]}`
@@ -87,6 +89,11 @@ deutsch-companion/
 - `GET /api/textbooks/{book_id}/ledger?status=&offset=0&limit=100` -> `{book, total_matching, missing_page_numbers, pages: [...]}`
 - `GET /api/textbooks/{book_id}/pages/{page_number}` -> `{..., raw_text, concepts: [...], vocab: [...], exercises: [...]}`
 - `POST /api/textbooks/{book_id}/ingest` `{start_page?, end_page?, max_pages?: 5, force?, retry_failed?, use_gemini?}` -> `{book_id, processed: [...], remaining_pending, coverage_pct}`
+- `GET /api/knowledge?category=&stage=&search=&pinned_only=false` -> `{total, counts_by_category, items: [...]}`
+- `GET /api/knowledge/random?category=&stage=&exclude_id=&pinned_only=false` -> single knowledge item with `[der/die/das]` `annotated_example`
+- `POST /api/knowledge`, `PATCH /api/knowledge/{id}`, `DELETE /api/knowledge/{id}` -> personal notes CRUD & universal pinning (`403` on deleting/editing built-in text)
+- `GET /api/resources?category=&level=&search=&bookmarked_only=false` -> `{total, counts_by_category, resources: [...]}`
+- `POST /api/resources`, `PATCH /api/resources/{id}`, `DELETE /api/resources/{id}` -> curated + custom grammar/vocab/immersion resources CRUD (`http/https` validated)
 
 ## Milestone Progress Checklist
 - [x] **M1.1**: Local Python Backend Brain (`backend/`) — A1.1–B2.2, `[der/die/das]` tagger, anti-repeat engine, exams, pronunciation, TTS
@@ -94,3 +101,4 @@ deutsch-companion/
 - [x] **M1.3**: Native Swift macOS Daemon (`macos-daemon/`) — Game-aware triggers, menu-bar ticker, corner HUD, `launchd` install scripts
 - [x] **M2**: Brave YouTube 3-Language Parallel Subtitles Extension (`extension/`) + Backend Subtitle Enrichment & Vocab Save API
 - [x] **M3**: PDF Textbook Ingestor (`A1.1.pdf`–`B1.2.pdf`, `Grammatikaktiv.pdf` — page-by-page zero-skip ledger, CLI, API & Web UI)
+- [x] **M4**: German Knowledge Hub (42 DE/EN/VI tips, grammar hacks, false friends, fun facts & culture notes + personal notes CRUD), Random Spotlight (Practice, Popup & Daemon ticker), and 25 Curated Grammar/Vocab/Immersion Resources alongside Textbooks

@@ -4,6 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 
+from app.knowledge_seed import seed_knowledge_and_resources
 from app.seed_data import EXERCISE_TEMPLATES, GRAMMAR_CONCEPTS, STAGES, VOCAB_ITEMS
 
 SCHEMA_SQL = """
@@ -190,6 +191,40 @@ CREATE TABLE IF NOT EXISTS textbook_extractions (
 
 CREATE INDEX IF NOT EXISTS idx_textbook_extractions_book_page
     ON textbook_extractions(book_id, page_number);
+
+CREATE TABLE IF NOT EXISTS knowledge_items (
+    id TEXT PRIMARY KEY,
+    category TEXT NOT NULL,
+    stage_code TEXT NOT NULL DEFAULT 'ALL',
+    title_en TEXT NOT NULL,
+    title_vi TEXT NOT NULL DEFAULT '',
+    body_en TEXT NOT NULL,
+    body_vi TEXT NOT NULL DEFAULT '',
+    example_de TEXT NOT NULL DEFAULT '',
+    example_en TEXT NOT NULL DEFAULT '',
+    example_vi TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS learning_resources (
+    id TEXT PRIMARY KEY,
+    category TEXT NOT NULL,
+    level_range TEXT NOT NULL DEFAULT 'A1-B2',
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    description_en TEXT NOT NULL,
+    description_vi TEXT NOT NULL DEFAULT '',
+    how_to_use_en TEXT NOT NULL DEFAULT '',
+    how_to_use_vi TEXT NOT NULL DEFAULT '',
+    is_free INTEGER NOT NULL DEFAULT 1,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    is_bookmarked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -321,4 +356,5 @@ def seed_database(conn: sqlite3.Connection) -> None:
         VALUES (1, 0, NULL, 0, datetime('now'))
         """
     )
+    seed_knowledge_and_resources(conn)
     conn.commit()

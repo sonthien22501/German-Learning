@@ -1,6 +1,7 @@
 import type {
   AnnotateResponse,
   CurriculumResponse,
+  DeleteResponse,
   ExamAnswerItem,
   ExamMode,
   ExamStartResponse,
@@ -10,6 +11,16 @@ import type {
   ExerciseSubmitResponse,
   ExerciseType,
   HealthResponse,
+  KnowledgeCategory,
+  KnowledgeCreateRequest,
+  KnowledgeItem,
+  KnowledgeListResponse,
+  KnowledgeUpdateRequest,
+  LearningResource,
+  ResourceCategory,
+  ResourceCreateRequest,
+  ResourceListResponse,
+  ResourceUpdateRequest,
   SnoozeResponse,
   SpeakingEvaluateRequest,
   SpeakingResult,
@@ -233,6 +244,117 @@ export function ingestTextbookPages(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function listKnowledge(params?: {
+  category?: KnowledgeCategory | "";
+  stage?: string;
+  search?: string;
+  pinned_only?: boolean;
+}): Promise<KnowledgeListResponse> {
+  const query = new URLSearchParams();
+  if (params?.category) query.set("category", params.category);
+  if (params?.stage && params.stage !== "ALL") query.set("stage", params.stage);
+  if (params?.search?.trim()) query.set("search", params.search.trim());
+  if (params?.pinned_only) query.set("pinned_only", "true");
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return requestJson<KnowledgeListResponse>(`/knowledge${suffix}`);
+}
+
+export function getRandomKnowledge(params?: {
+  category?: KnowledgeCategory | "";
+  stage?: string;
+  exclude_id?: string;
+  pinned_only?: boolean;
+}): Promise<KnowledgeItem> {
+  const query = new URLSearchParams();
+  if (params?.category) query.set("category", params.category);
+  if (params?.stage && params.stage !== "ALL") query.set("stage", params.stage);
+  if (params?.exclude_id) query.set("exclude_id", params.exclude_id);
+  if (params?.pinned_only) query.set("pinned_only", "true");
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return requestJson<KnowledgeItem>(`/knowledge/random${suffix}`);
+}
+
+export function createKnowledge(
+  payload: KnowledgeCreateRequest,
+): Promise<KnowledgeItem> {
+  return requestJson<KnowledgeItem>("/knowledge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateKnowledge(
+  itemId: string,
+  payload: KnowledgeUpdateRequest,
+): Promise<KnowledgeItem> {
+  return requestJson<KnowledgeItem>(
+    `/knowledge/${encodeURIComponent(itemId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteKnowledge(itemId: string): Promise<DeleteResponse> {
+  return requestJson<DeleteResponse>(
+    `/knowledge/${encodeURIComponent(itemId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export function listResources(params?: {
+  category?: ResourceCategory | "";
+  level?: string;
+  search?: string;
+  bookmarked_only?: boolean;
+}): Promise<ResourceListResponse> {
+  const query = new URLSearchParams();
+  if (params?.category) query.set("category", params.category);
+  if (params?.level) query.set("level", params.level);
+  if (params?.search?.trim()) query.set("search", params.search.trim());
+  if (params?.bookmarked_only) query.set("bookmarked_only", "true");
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return requestJson<ResourceListResponse>(`/resources${suffix}`);
+}
+
+export function createResource(
+  payload: ResourceCreateRequest,
+): Promise<LearningResource> {
+  return requestJson<LearningResource>("/resources", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateResource(
+  resourceId: string,
+  payload: ResourceUpdateRequest,
+): Promise<LearningResource> {
+  return requestJson<LearningResource>(
+    `/resources/${encodeURIComponent(resourceId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteResource(resourceId: string): Promise<DeleteResponse> {
+  return requestJson<DeleteResponse>(
+    `/resources/${encodeURIComponent(resourceId)}`,
+    {
+      method: "DELETE",
     },
   );
 }

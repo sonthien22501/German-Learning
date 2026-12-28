@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, CheckCircle2, RotateCcw, XCircle } from "lucide-react";
 import { getNextExercise, submitExercise } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
+import { RandomTipSpotlight } from "../components/RandomTipSpotlight";
 import { SpeakingLab } from "../components/SpeakingLab";
 import { UmlautBar } from "../components/UmlautBar";
 import type {
@@ -34,6 +35,7 @@ interface PracticeArenaProps {
   activeStage: string;
   onStageChange: (stage: string) => void;
   onExerciseCompleted?: (correct: boolean) => void;
+  onOpenHub?: () => void;
 }
 
 function getArticleOptionClass(opt: string, selected: boolean): string {
@@ -62,6 +64,7 @@ export function PracticeArena({
   activeStage,
   onStageChange,
   onExerciseCompleted,
+  onOpenHub,
 }: PracticeArenaProps) {
   const [selectedType, setSelectedType] = useState<"all" | ExerciseType>("all");
   const [showAllArticles, setShowAllArticles] = useState(true);
@@ -458,6 +461,8 @@ export function PracticeArena({
           </div>
         </article>
       )}
+
+      <RandomTipSpotlight stage={activeStage} onOpenHub={onOpenHub} />
     </div>
   );
 }
