@@ -250,3 +250,105 @@ export interface StatsResponse {
   active_stage: string;
   weak_concepts: WeakConcept[];
 }
+
+export type TextbookPageStatus =
+  "pending" | "extracted" | "no_content" | "failed";
+
+export interface TextbookSummary {
+  book_id: string;
+  filename: string;
+  default_stage_code: string;
+  book_kind: string;
+  total_pages: number;
+  pending_pages: number;
+  extracted_pages: number;
+  no_content_pages: number;
+  failed_pages: number;
+  coverage_pct: number;
+  missing_gaps: number;
+  concepts_count: number;
+  vocab_count: number;
+  exercises_count: number;
+  registered_at: string;
+  updated_at: string;
+}
+
+export interface TextbooksSummaryResponse {
+  books_dir: string;
+  total_books: number;
+  total_pages: number;
+  completed_pages: number;
+  coverage_pct: number;
+  books: TextbookSummary[];
+}
+
+export interface TextbookLedgerPage {
+  page_number: number;
+  status: TextbookPageStatus;
+  extraction_method: string;
+  detected_stage_code: string;
+  chapter_label: string;
+  concepts_count: number;
+  vocab_count: number;
+  exercises_count: number;
+  error_message: string;
+  processed_at: string | null;
+}
+
+export interface TextbookLedgerResponse {
+  book: TextbookSummary;
+  status_filter: TextbookPageStatus | null;
+  offset: number;
+  limit: number;
+  total_matching: number;
+  pages: TextbookLedgerPage[];
+}
+
+export interface TextbookExerciseItem {
+  id: string;
+  stage_code: string;
+  concept_id: string;
+  vocab_id: string | null;
+  exercise_type: ExerciseType | string;
+  prompt_de: string;
+  prompt_en: string;
+  prompt_vi: string;
+  expected_answer: string;
+  expected_hint: string;
+  options: string[];
+}
+
+export interface TextbookPageDetail {
+  book_id: string;
+  page_number: number;
+  status: TextbookPageStatus;
+  extraction_method: string;
+  detected_stage_code: string;
+  chapter_label: string;
+  raw_text: string;
+  page_hash: string;
+  concepts_count: number;
+  vocab_count: number;
+  exercises_count: number;
+  error_message: string;
+  processed_at: string | null;
+  concepts: GrammarConcept[];
+  vocab: VocabItem[];
+  exercises: TextbookExerciseItem[];
+}
+
+export interface TextbookIngestRequest {
+  start_page?: number;
+  end_page?: number;
+  max_pages?: number;
+  force?: boolean;
+  retry_failed?: boolean;
+  use_gemini?: boolean;
+}
+
+export interface TextbookIngestResponse {
+  book_id: string;
+  processed: number;
+  results: Array<Omit<TextbookPageDetail, "concepts" | "vocab" | "exercises">>;
+  book_summary: TextbookSummary;
+}

@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { Award, BookOpen, Compass, Mic, Moon, Sun } from "lucide-react";
+import {
+  Award,
+  BookMarked,
+  BookOpen,
+  Compass,
+  Mic,
+  Moon,
+  Sun,
+} from "lucide-react";
 import {
   applyThemePreference,
   getStats,
@@ -10,9 +18,10 @@ import { ExamCenter } from "./pages/ExamCenter";
 import { PopupMode } from "./pages/PopupMode";
 import { PracticeArena } from "./pages/PracticeArena";
 import { Roadmap } from "./pages/Roadmap";
+import { Textbooks } from "./pages/Textbooks";
 import type { ExamMode, StatsResponse, ThemeMode } from "./types";
 
-type ActiveTab = "practice" | "roadmap" | "exam" | "speaking";
+type ActiveTab = "practice" | "roadmap" | "exam" | "speaking" | "textbooks";
 
 const NAV_ITEMS: Array<{
   id: ActiveTab;
@@ -23,6 +32,7 @@ const NAV_ITEMS: Array<{
   { id: "roadmap", label: "Roadmap", Icon: Compass },
   { id: "exam", label: "Exam", Icon: Award },
   { id: "speaking", label: "Speaking", Icon: Mic },
+  { id: "textbooks", label: "Textbooks", Icon: BookMarked },
 ];
 
 const SPEAKING_SAMPLES = [
@@ -114,6 +124,18 @@ export function App() {
         </header>
         <main>
           <PopupMode activeStage={activeStage} />
+          {tab === "textbooks" && (
+            <Textbooks
+              onPracticeStage={(stage) => {
+                setActiveStage(stage);
+                setTab("practice");
+              }}
+              onCurriculumUpdated={() => {
+                setRoadmapKey((k) => k + 1);
+                refreshStats();
+              }}
+            />
+          )}
         </main>
       </div>
     );
@@ -146,14 +168,14 @@ export function App() {
 
           <nav
             aria-label="Primary navigation"
-            className="order-3 flex w-full flex-wrap items-center justify-between gap-1 sm:justify-start sm:gap-1.5 md:order-2 md:w-auto"
+            className="order-3 flex w-full flex-wrap items-center justify-between gap-0.5 sm:justify-start sm:gap-1.5 md:order-2 md:w-auto"
           >
             {NAV_ITEMS.map(({ id, label, Icon }) => {
               const active = tab === id;
               return (
                 <button
                   key={id}
-                  className={`ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-type-sm font-medium sm:gap-2 sm:px-3 ${active ? "bauhaus-btn-primary" : "border border-transparent"}`}
+                  className={`ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 text-type-sm font-medium sm:gap-2 sm:px-3 ${active ? "bauhaus-btn-primary" : "border border-transparent"}`}
                   type="button"
                   onClick={() => setTab(id)}
                   aria-current={active ? "page" : undefined}
@@ -264,6 +286,18 @@ export function App() {
               </div>
             </article>
           </div>
+        )}
+        {tab === "textbooks" && (
+          <Textbooks
+            onPracticeStage={(stage) => {
+              setActiveStage(stage);
+              setTab("practice");
+            }}
+            onCurriculumUpdated={() => {
+              setRoadmapKey((k) => k + 1);
+              refreshStats();
+            }}
+          />
         )}
       </main>
 

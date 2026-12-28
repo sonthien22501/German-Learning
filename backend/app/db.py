@@ -144,6 +144,52 @@ CREATE TABLE IF NOT EXISTS subtitle_cache (
     source TEXT NOT NULL DEFAULT 'offline_gloss',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS textbook_sources (
+    id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL UNIQUE,
+    file_path TEXT NOT NULL,
+    file_sha256 TEXT NOT NULL DEFAULT '',
+    default_stage_code TEXT NOT NULL REFERENCES stages(code),
+    book_kind TEXT NOT NULL DEFAULT 'coursebook',
+    total_pages INTEGER NOT NULL DEFAULT 0,
+    registered_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS textbook_pages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES textbook_sources(id) ON DELETE CASCADE,
+    page_number INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    extraction_method TEXT NOT NULL DEFAULT '',
+    detected_stage_code TEXT NOT NULL DEFAULT '',
+    chapter_label TEXT NOT NULL DEFAULT '',
+    raw_text TEXT NOT NULL DEFAULT '',
+    page_hash TEXT NOT NULL DEFAULT '',
+    concepts_count INTEGER NOT NULL DEFAULT 0,
+    vocab_count INTEGER NOT NULL DEFAULT 0,
+    exercises_count INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT NOT NULL DEFAULT '',
+    processed_at TEXT,
+    UNIQUE(book_id, page_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_textbook_pages_book_status
+    ON textbook_pages(book_id, status);
+
+CREATE TABLE IF NOT EXISTS textbook_extractions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id TEXT NOT NULL REFERENCES textbook_sources(id) ON DELETE CASCADE,
+    page_number INTEGER NOT NULL,
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(book_id, page_number, item_type, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_textbook_extractions_book_page
+    ON textbook_extractions(book_id, page_number);
 """
 
 

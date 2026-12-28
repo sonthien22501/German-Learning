@@ -49,6 +49,18 @@ cd extension && npm install && npm run build
 2. Click **Load unpacked** and select `extension/dist/`.
 3. Open any German YouTube video with the Local Brain running (`http://127.0.0.1:8765`). Shortcuts: `Alt+D` toggle overlay, `Alt+A` toggle all `[der/die/das]` badges, `Alt+←` replay current cue.
 
+## Ingest Local Textbooks (Zero-Skip Ledger)
+
+Place your local German textbook PDFs (`A1.1.pdf`–`B1.2.pdf`, `Grammatikaktiv.pdf`) inside `./German/` (gitignored), then scan and ingest pages via the **Textbooks** tab in the Web Studio UI or via CLI:
+
+```bash
+# Scan all PDFs into the zero-skip page ledger and verify 0 page gaps
+cd backend && uv run python -m app.cli_ingest --scan --verify
+
+# Ingest all remaining pages offline (macOS Vision de-DE OCR; add --use-gemini for Gemini Vision)
+cd backend && uv run python -m app.cli_ingest --book all --all --verify --strict-complete
+```
+
 ## Verification Commands
 
 ```bash
