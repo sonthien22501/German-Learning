@@ -55,7 +55,7 @@ class GeminiClient:
             self._api_key = env_key or dotenv_values.get("GEMINI_API_KEY", "").strip()
 
         self.model = (
-            model or env_model or dotenv_values.get("GEMINI_MODEL", "") or "gemini-2.5-flash"
+            model or env_model or dotenv_values.get("GEMINI_MODEL", "") or "gemini-3.5-flash-lite"
         ).strip()
 
     def is_enabled(self) -> bool:
