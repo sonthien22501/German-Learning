@@ -176,3 +176,91 @@ class GeminiClient:
             return text.strip() or None
         except Exception:
             return None
+
+    def extract_textbook_page(
+        self,
+        image_bytes: bytes,
+        *,
+        book_name: str,
+        page_number: int,
+        default_stage_code: str,
+        book_kind: str = "coursebook",
+        mime_type: str = "image/jpeg",
+    ) -> dict[str, Any] | None:
+        if not self.is_enabled() or not image_bytes:
+            return None
+
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        prompt = (
+            "Extract all German learning content from this textbook page image as strict JSON only (no markdown). "
+            f"Book: {book_name} ({book_kind}), Page: {page_number}, Default CEFR stage: {default_stage_code}. "
+            "Return JSON with exact keys: "
+            "raw_text (string), chapter_label (string), detected_stage_code (string, e.g. A1.1..B2.2), "
+            "has_learning_content (boolean; false only for blank/cover/copyright/pure-illustration pages), "
+            "concepts (array of {title_de, title_en, title_vi, explanation_en, explanation_vi, formula, examples}), "
+            "vocab (array of {lemma, article, plural, pos, en, vi, example_de, example_en, example_vi}), "
+            "exercises (array of {exercise_type, prompt_de, prompt_en, prompt_vi, expected_answer, expected_hint, options})."
+        )
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt},
+                        {"inline_data": {"mime_type": mime_type, "data": b64}},
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json",
+            },
+        }
+        try:
+            resp = httpx.post(
+                self._endpoint(),
+                params={"key": self._api_key},
+                json=payload,
+                timeout=45.0,
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = self._extract_json_object(text)
+            if not parsed:
+                return None
+
+            raw_text = str(parsed.get("raw_text") or "").strip()
+            chapter_label = str(parsed.get("chapter_label") or "").strip()
+            detected_stage = str(parsed.get("detected_stage_code") or default_stage_code).strip()
+            concepts = (
+                [c for c in parsed.get("concepts", []) if isinstance(c, dict)]
+                if isinstance(parsed.get("concepts"), list)
+                else []
+            )
+            vocab = (
+                [v for v in parsed.get("vocab", []) if isinstance(v, dict)]
+                if isinstance(parsed.get("vocab"), list)
+                else []
+            )
+            exercises = (
+                [e for e in parsed.get("exercises", []) if isinstance(e, dict)]
+                if isinstance(parsed.get("exercises"), list)
+                else []
+            )
+            has_content_raw = parsed.get("has_learning_content")
+            has_learning_content = (
+                bool(has_content_raw)
+                if isinstance(has_content_raw, bool)
+                else bool(raw_text or concepts or vocab or exercises)
+            )
+            return {
+                "raw_text": raw_text,
+                "chapter_label": chapter_label,
+                "detected_stage_code": detected_stage or default_stage_code,
+                "has_learning_content": has_learning_content,
+                "concepts": concepts,
+                "vocab": vocab,
+                "exercises": exercises,
+            }
+        except Exception:
+            return None
