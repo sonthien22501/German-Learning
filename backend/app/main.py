@@ -18,6 +18,14 @@ from app.nlp.german_tagger import annotate_german_text
 from app.services.exam_service import start_exam, submit_exam
 from app.services.exercise_engine import get_next_exercise, submit_exercise
 from app.services.gemini_client import GeminiClient
+from app.services.pdf_ingestor import (
+    VALID_PAGE_STATUSES,
+    discover_and_register_books,
+    get_book_ledger,
+    get_ledger_summary,
+    get_page_detail,
+    ingest_book_batch,
+)
 from app.services.pronunciation import (
     evaluate_pronunciation,
     synthesize_german_tts,
@@ -124,6 +132,15 @@ class SaveVocabRequest(BaseModel):
     example_en: str = ""
     example_vi: str = ""
     stage_code: str | None = None
+
+
+class TextbookIngestRequest(BaseModel):
+    start_page: int | None = Field(default=None, ge=1)
+    end_page: int | None = Field(default=None, ge=1)
+    max_pages: int = Field(default=5, ge=1, le=25)
+    force: bool = False
+    retry_failed: bool = False
+    use_gemini: bool = False
 
 
 @app.get("/api/health")
@@ -441,6 +458,75 @@ def api_stats() -> dict[str, Any]:
         "active_stage": active_stage,
         "weak_concepts": weak_concepts,
     }
+
+
+@app.get("/api/textbooks")
+def api_textbooks_list() -> dict[str, Any]:
+    with _open_db() as conn:
+        return get_ledger_summary(conn)
+
+
+@app.post("/api/textbooks/scan")
+def api_textbooks_scan() -> dict[str, Any]:
+    with _open_db() as conn:
+        return discover_and_register_books(conn)
+
+
+@app.get("/api/textbooks/{book_id}/ledger")
+def api_textbook_ledger(
+    book_id: str,
+    status: str | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict[str, Any]:
+    if status is not None and status != "" and status not in VALID_PAGE_STATUSES:
+        raise HTTPException(status_code=422, detail=f"Invalid status filter: {status!r}")
+    with _open_db() as conn:
+        try:
+            return get_book_ledger(
+                conn,
+                book_id,
+                status=status or None,
+                offset=offset,
+                limit=limit,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/textbooks/{book_id}/pages/{page_number}")
+def api_textbook_page_detail(book_id: str, page_number: int) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return get_page_detail(conn, book_id, page_number)
+        except (KeyError, LookupError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/textbooks/{book_id}/ingest")
+def api_textbook_ingest(book_id: str, payload: TextbookIngestRequest) -> dict[str, Any]:
+    if (
+        payload.start_page is not None
+        and payload.end_page is not None
+        and payload.end_page < payload.start_page
+    ):
+        raise HTTPException(status_code=422, detail="end_page must be >= start_page")
+    gemini = GeminiClient() if payload.use_gemini else None
+    with _open_db() as conn:
+        try:
+            return ingest_book_batch(
+                conn,
+                book_id,
+                start_page=payload.start_page,
+                end_page=payload.end_page,
+                max_pages=payload.max_pages,
+                retry_failed=payload.retry_failed,
+                force=payload.force,
+                use_gemini=payload.use_gemini,
+                gemini_client=gemini,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 _FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"

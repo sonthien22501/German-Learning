@@ -456,3 +456,93 @@ def test_verify_ledger_integrity_detects_manual_gap(tmp_path):
         assert integrity["books"][0]["missing_page_numbers"] == [2]
     finally:
         conn.close()
+
+
+def test_api_textbooks_scan_ledger_ingest_and_page_detail(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    db_path = tmp_path / "api_test.db"
+    books_dir = tmp_path / "books"
+    books_dir.mkdir()
+    _create_synthetic_pdf(
+        books_dir / "A1.1.pdf",
+        [
+            {
+                "text": (
+                    "Kapitel 1: Im Cafe\n"
+                    "Grammatik: Artikel im Nominativ\n"
+                    "der Kaffee, -s\n"
+                    "die Rechnung, -en\n"
+                )
+            },
+            {},
+            {"text": "Kapitel 2: Zuhause\ndas Zimmer\n"},
+        ],
+    )
+
+    monkeypatch.setenv("DEUTSCH_DB_PATH", str(db_path))
+    monkeypatch.setenv("DEUTSCH_BOOKS_DIR", str(books_dir))
+
+    with TestClient(app) as client:
+        scan_res = client.post("/api/textbooks/scan")
+        assert scan_res.status_code == 200
+        scan_data = scan_res.json()
+        assert scan_data["total_books"] == 1
+        assert scan_data["books"][0]["book_id"] == "a1-1"
+        assert scan_data["books"][0]["pending_pages"] == 3
+
+        list_res = client.get("/api/textbooks")
+        assert list_res.status_code == 200
+        assert list_res.json()["total_books"] == 1
+
+        ingest_res = client.post("/api/textbooks/a1-1/ingest", json={"max_pages": 3})
+        assert ingest_res.status_code == 200
+        ingest_data = ingest_res.json()
+        assert ingest_data["processed"] == 3
+        assert ingest_data["book_summary"]["coverage_pct"] == 100.0
+        assert ingest_data["book_summary"]["missing_gaps"] == 0
+
+        ledger_res = client.get("/api/textbooks/a1-1/ledger?status=extracted")
+        assert ledger_res.status_code == 200
+        ledger_data = ledger_res.json()
+        assert ledger_data["total_matching"] == 2
+        assert [p["page_number"] for p in ledger_data["pages"]] == [1, 3]
+
+        page_res = client.get("/api/textbooks/a1-1/pages/1")
+        assert page_res.status_code == 200
+        page_data = page_res.json()
+        assert "Kapitel 1" in page_data["raw_text"]
+        assert len(page_data["concepts"]) >= 1
+        assert len(page_data["vocab"]) >= 2
+        assert len(page_data["exercises"]) >= 1
+
+
+def test_api_textbooks_error_bounds(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    db_path = tmp_path / "api_err.db"
+    books_dir = tmp_path / "books"
+    books_dir.mkdir()
+    _create_synthetic_pdf(books_dir / "A1.1.pdf", [{"text": "Kapitel 1\nder Hund\n"}])
+
+    monkeypatch.setenv("DEUTSCH_DB_PATH", str(db_path))
+    monkeypatch.setenv("DEUTSCH_BOOKS_DIR", str(books_dir))
+
+    with TestClient(app) as client:
+        assert client.post("/api/textbooks/scan").status_code == 200
+        assert client.get("/api/textbooks/does-not-exist/ledger").status_code == 404
+        assert client.get("/api/textbooks/a1-1/pages/0").status_code == 404
+        assert client.get("/api/textbooks/a1-1/pages/999").status_code == 404
+        assert client.post("/api/textbooks/a1-1/ingest", json={"max_pages": 100}).status_code == 422
+        assert client.post("/api/textbooks/a1-1/ingest", json={"max_pages": 0}).status_code == 422
+        assert (
+            client.post(
+                "/api/textbooks/a1-1/ingest", json={"start_page": 3, "end_page": 1}
+            ).status_code
+            == 422
+        )
+        assert client.get("/api/textbooks/a1-1/ledger?status=bogus").status_code == 422
