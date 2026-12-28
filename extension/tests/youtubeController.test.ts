@@ -761,4 +761,69 @@ describe("YouTubeSubtitleController", () => {
 
     controller.destroy();
   });
+
+  it("includes cleaned videoTitle (stripped of ' - YouTube') on track and live ENRICH_CUES", async () => {
+    const { player } = setupYouTubeDom();
+    document.title = "German Coffee Vlog - YouTube";
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [{ tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: "Buch" }] }],
+    });
+    const sendMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        video_id: "title-vid-1",
+        gemini_enabled: false,
+        cues: [makeEnrichedCue("Buch")],
+      },
+    } satisfies BackgroundResponse);
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      sendMessage,
+      liveDebounceMs: 0,
+    });
+
+    controller.start();
+    await controller.handleNavigate("title-vid-1");
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "ENRICH_CUES",
+        videoId: "title-vid-1",
+        videoTitle: "German Coffee Vlog",
+      }),
+    );
+
+    // Live observer path
+    sendMessage.mockClear();
+    const liveController = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue("<html>no tracks</html>"),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage,
+      liveDebounceMs: 0,
+    });
+    controller.destroy();
+    liveController.start();
+    await liveController.handleNavigate("title-vid-2");
+    const seg = player.querySelector(".ytp-caption-segment") as HTMLElement;
+    seg.textContent = "Hallo Berlin";
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "ENRICH_CUES",
+        videoId: "title-vid-2",
+        videoTitle: "German Coffee Vlog",
+      }),
+    );
+    liveController.destroy();
+  });
 });

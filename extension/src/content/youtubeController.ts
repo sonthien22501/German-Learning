@@ -305,6 +305,7 @@ export class YouTubeSubtitleController {
       type: "ENRICH_CUES",
       backendUrl: this.settings.backendUrl,
       videoId,
+      videoTitle: this.getCleanVideoTitle(),
       includeTranslations: true,
       cues: aligned,
     });
@@ -431,6 +432,13 @@ export class YouTubeSubtitleController {
       this.overlay.remount(target.parent, target.mode, target.position);
     }
     this.syncTheme();
+  }
+
+  private getCleanVideoTitle(): string | null {
+    const cleaned = this.deps.doc.title
+      .replace(/\s*-\s*YouTube\s*$/i, "")
+      .trim();
+    return cleaned || null;
   }
 
   private replayCurrentCue(): boolean {
@@ -657,6 +665,7 @@ export class YouTubeSubtitleController {
             type: "ENRICH_CUES",
             backendUrl: this.settings.backendUrl,
             videoId: this.currentVideoId,
+            videoTitle: this.getCleanVideoTitle(),
             includeTranslations: true,
             cues: [cue],
           })

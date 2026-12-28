@@ -271,4 +271,30 @@ describe("PracticeArena and SpeakingLab", () => {
       screen.getByText("Chu tròn môi khi đọc âm 'ü'."),
     ).toBeInTheDocument();
   });
+
+  it("passes source='youtube' to getNextExercise when YouTube focus is active", async () => {
+    vi.mocked(client.getNextExercise).mockResolvedValue(FIRST_EXERCISE);
+    const onPracticeSourceChange = vi.fn();
+
+    render(
+      <PracticeArena
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        practiceSource="stage"
+        onPracticeSourceChange={onPracticeSourceChange}
+      />,
+    );
+
+    await screen.findByLabelText("blank");
+    expect(client.getNextExercise).toHaveBeenCalledWith(
+      "A1.1",
+      "practice",
+      undefined,
+      "stage",
+    );
+
+    const focusSelect = screen.getByLabelText("Focus");
+    fireEvent.change(focusSelect, { target: { value: "youtube" } });
+    expect(onPracticeSourceChange).toHaveBeenCalledWith("youtube");
+  });
 });

@@ -126,6 +126,7 @@ export async function handleBackgroundMessage(
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               video_id: msg.videoId ?? null,
+              video_title: msg.videoTitle ?? null,
               include_translations: includeTranslations,
               cues: chunk.map((entry) => entry.cue),
             }),

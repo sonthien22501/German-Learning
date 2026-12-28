@@ -142,23 +142,27 @@ def _build_dynamic_variant(
     hash_counts: dict[str, int],
     excluded_hashes: set[str],
     rng: random.Random,
+    priority_vocab: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Synthesize a fresh vocab-substituted exercise guaranteed not to hit 3 repeats."""
-    vocab_rows = conn.execute(
-        "SELECT * FROM vocab_items WHERE stage_code = ? AND pos = 'noun' AND article IN ('der','die','das')",
-        (stage,),
-    ).fetchall()
-    if not vocab_rows:
+    if priority_vocab:
+        pool = list(priority_vocab)
+    else:
         vocab_rows = conn.execute(
-            "SELECT * FROM vocab_items WHERE pos = 'noun' AND article IN ('der','die','das')"
+            "SELECT * FROM vocab_items WHERE stage_code = ? AND pos = 'noun' AND article IN ('der','die','das')",
+            (stage,),
         ).fetchall()
-    all_vocab = [dict(r) for r in vocab_rows]
-    # Also draw extra nouns from other stages so high-volume loops stay fresh
-    extra_rows = conn.execute(
-        "SELECT * FROM vocab_items WHERE stage_code != ? AND pos = 'noun' AND article IN ('der','die','das')",
-        (stage,),
-    ).fetchall()
-    pool = all_vocab + [dict(r) for r in extra_rows]
+        if not vocab_rows:
+            vocab_rows = conn.execute(
+                "SELECT * FROM vocab_items WHERE pos = 'noun' AND article IN ('der','die','das')"
+            ).fetchall()
+        all_vocab = [dict(r) for r in vocab_rows]
+        # Also draw extra nouns from other stages so high-volume loops stay fresh
+        extra_rows = conn.execute(
+            "SELECT * FROM vocab_items WHERE stage_code != ? AND pos = 'noun' AND article IN ('der','die','das')",
+            (stage,),
+        ).fetchall()
+        pool = all_vocab + [dict(r) for r in extra_rows]
     rng.shuffle(pool)
 
     type_candidates = (
@@ -190,6 +194,8 @@ def _build_dynamic_variant(
         for ex_type in type_candidates:
             candidates: list[dict[str, Any]] = []
             if ex_type == "article_gender":
+                if vocab.get("article") not in ("der", "die", "das"):
+                    continue
                 for p_de, p_en, p_vi in _ARTICLE_FRAME_TEMPLATES:
                     candidates.append(
                         {
@@ -203,6 +209,8 @@ def _build_dynamic_variant(
                         }
                     )
             elif ex_type == "grammar_cloze":
+                if vocab.get("article") not in ("der", "die", "das"):
+                    continue
                 for p_de, p_en, p_vi, exp, opts in _CLOZE_CONTEXTS:
                     candidates.append(
                         {
@@ -385,10 +393,38 @@ def get_next_exercise(
     mode: str = "practice",
     types: list[str] | None = None,
     gemini: GeminiClient | None = None,
+    source: str | None = None,
 ) -> dict[str, Any]:
     allowed_types = {t for t in types if t in VALID_EXERCISE_TYPES} if types else None
     hash_counts = _get_hash_counts(conn)
     rng = random.Random()
+
+    if source == "youtube":
+        yt_rows = conn.execute(
+            "SELECT * FROM vocab_items WHERE id LIKE 'yt_%' ORDER BY rowid DESC"
+        ).fetchall()
+        yt_vocab = [dict(r) for r in yt_rows]
+        if yt_vocab:
+            concept_rows = conn.execute(
+                "SELECT * FROM grammar_concepts WHERE stage_code = ? ORDER BY order_index",
+                (stage,),
+            ).fetchall()
+            concept = (
+                dict(rng.choice(concept_rows))
+                if concept_rows
+                else _fetch_concept(conn, "a11_articles")
+            )
+            spec = _build_dynamic_variant(
+                conn,
+                stage,
+                concept,
+                allowed_types,
+                hash_counts,
+                set(),
+                rng,
+                priority_vocab=yt_vocab,
+            )
+            return _record_and_format_exercise(conn, stage, concept, spec)
 
     # 1. Check pending concept remediation first (must use a DIFFERENT prompt/hash)
     remediation = conn.execute(

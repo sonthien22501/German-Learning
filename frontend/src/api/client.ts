@@ -11,12 +11,16 @@ import type {
   ExerciseSubmitResponse,
   ExerciseType,
   HealthResponse,
+  ImmersionDigestResponse,
+  ImmersionPromoteRequest,
+  ImmersionPromoteResponse,
   KnowledgeCategory,
   KnowledgeCreateRequest,
   KnowledgeItem,
   KnowledgeListResponse,
   KnowledgeUpdateRequest,
   LearningResource,
+  PracticeSource,
   ResourceCategory,
   ResourceCreateRequest,
   ResourceListResponse,
@@ -99,12 +103,39 @@ export function getNextExercise(
   stage = "A1.1",
   mode = "practice",
   types?: ExerciseType[],
+  source?: PracticeSource,
 ): Promise<ExerciseResponse> {
   const params = new URLSearchParams({ stage, mode });
   if (types && types.length > 0) {
     params.set("types", types.join(","));
   }
+  if (source === "youtube") {
+    params.set("source", "youtube");
+  }
   return requestJson<ExerciseResponse>(`/exercises/next?${params.toString()}`);
+}
+
+export function getImmersionDigest(
+  limit = 30,
+  videoId?: string,
+): Promise<ImmersionDigestResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (videoId && videoId.trim()) {
+    params.set("video_id", videoId.trim());
+  }
+  return requestJson<ImmersionDigestResponse>(
+    `/immersion/digest?${params.toString()}`,
+  );
+}
+
+export function promoteImmersionWords(
+  payload: ImmersionPromoteRequest,
+): Promise<ImmersionPromoteResponse> {
+  return requestJson<ImmersionPromoteResponse>("/immersion/promote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export function submitExercise(

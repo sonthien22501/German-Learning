@@ -190,4 +190,32 @@ describe("handleBackgroundMessage", () => {
       expect.objectContaining({ method: "GET" }),
     );
   });
+
+  it("forwards videoTitle as video_title in POST /api/subtitles/enrich body", async () => {
+    const cue = makeCue(0, "Ich trinke Kaffee.");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          video_id: "vid-title",
+          gemini_enabled: false,
+          cues: [makeEnriched(cue)],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const res = await handleBackgroundMessage(
+      {
+        type: "ENRICH_CUES",
+        videoId: "vid-title",
+        videoTitle: "Morning Coffee in Berlin",
+        cues: [cue],
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(res.ok).toBe(true);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body ?? "{}"));
+    expect(body.video_id).toBe("vid-title");
+    expect(body.video_title).toBe("Morning Coffee in Berlin");
+  });
 });

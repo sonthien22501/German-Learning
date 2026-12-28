@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { LearnStudio } from "./LearnStudio";
 import * as client from "../api/client";
 import type { CurriculumResponse, StageSummary } from "../types";
@@ -10,6 +10,8 @@ vi.mock("../api/client", async () => {
     ...actual,
     getCurriculum: vi.fn(),
     getStages: vi.fn(),
+    getImmersionDigest: vi.fn(),
+    promoteImmersionWords: vi.fn(),
   };
 });
 
@@ -181,5 +183,88 @@ describe("LearnStudio", () => {
     expect(
       screen.getByRole("button", { name: /Listen to Kaffee/i }),
     ).toBeInTheDocument();
+  });
+
+  it("renders From your videos digest, saves individual word, and promotes top 10 into YouTube practice", async () => {
+    const onStartPractice = vi.fn();
+    vi.mocked(client.getImmersionDigest).mockResolvedValue({
+      total_videos: 2,
+      total_mined_words: 1,
+      saved_count: 0,
+      videos: [
+        {
+          video_id: "vid_1",
+          title: "Morning in Berlin",
+          cue_count: 12,
+          first_watched_at: "2026-12-28T10:00:00Z",
+          last_watched_at: "2026-12-28T12:00:00Z",
+        },
+      ],
+      words: [
+        {
+          id: 1,
+          lemma: "Bahnhof",
+          article: "der",
+          plural: "Bahnhöfe",
+          en: "train station",
+          vi: "nhà ga",
+          example_de: "Der Bahnhof ist groß.",
+          example_en: "The train station is big.",
+          example_vi: "Nhà ga lớn.",
+          video_id: "vid_1",
+          video_title: "Morning in Berlin",
+          hit_count: 4,
+          distinct_videos: 2,
+          last_seen_at: "2026-12-28T12:00:00Z",
+          already_saved: false,
+          vocab_id: null,
+        },
+      ],
+    });
+    vi.mocked(client.promoteImmersionWords).mockResolvedValue({
+      promoted_count: 1,
+      already_saved_count: 0,
+      vocab_ids: ["yt_abc"],
+      items: [],
+    });
+
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={onStartPractice}
+      />,
+    );
+
+    await screen.findByRole("heading", {
+      name: "Bestimmter Artikel: der / die / das",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "From your videos" }));
+
+    expect(await screen.findByText("Bahnhof")).toBeInTheDocument();
+    expect(
+      screen.getByText(/2 videos watched · 1 words mined/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Seen 4× · 2 videos/i)).toBeInTheDocument();
+    expect(screen.getByText("Der Bahnhof ist groß.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Save word Bahnhof/i }));
+    await screen.findByRole("button", { name: /Saved Bahnhof/i });
+    expect(client.promoteImmersionWords).toHaveBeenCalledWith({
+      words: [{ lemma: "Bahnhof", article: "der" }],
+      stage_code: "A1.1",
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add top 10 & practice" }),
+    );
+    expect(client.promoteImmersionWords).toHaveBeenCalledWith({
+      top_n: 10,
+      stage_code: "A1.1",
+    });
+    await waitFor(() => {
+      expect(onStartPractice).toHaveBeenCalledWith("A1.1", "youtube");
+    });
   });
 });

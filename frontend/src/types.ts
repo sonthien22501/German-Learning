@@ -480,3 +480,53 @@ export interface DeleteResponse {
   deleted: boolean;
   id: string;
 }
+
+export type PracticeSource = "stage" | "youtube";
+
+export interface WatchedVideoSummary {
+  video_id: string;
+  title: string;
+  cue_count: number;
+  first_watched_at: string;
+  last_watched_at: string;
+}
+
+export interface ImmersionVocabWord {
+  id: number;
+  lemma: string;
+  article: GermanArticle | "";
+  plural: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+  video_id: string;
+  video_title: string;
+  hit_count: number;
+  distinct_videos: number;
+  last_seen_at: string;
+  already_saved: boolean;
+  vocab_id: string | null;
+}
+
+export interface ImmersionDigestResponse {
+  total_videos: number;
+  total_mined_words: number;
+  saved_count: number;
+  videos: WatchedVideoSummary[];
+  words: ImmersionVocabWord[];
+}
+
+export interface ImmersionPromoteRequest {
+  words?: Array<{ lemma: string; article?: string }>;
+  top_n?: number;
+  stage_code?: string;
+}
+
+export interface ImmersionPromoteResponse {
+  promoted_count: number;
+  already_saved_count: number;
+  vocab_ids: string[];
+  items: Array<Record<string, unknown>>;
+}

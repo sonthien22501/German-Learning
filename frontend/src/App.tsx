@@ -23,7 +23,12 @@ import { PopupMode } from "./pages/PopupMode";
 import { PracticeArena } from "./pages/PracticeArena";
 import { Roadmap } from "./pages/Roadmap";
 import { Textbooks } from "./pages/Textbooks";
-import type { ExamMode, StatsResponse, ThemeMode } from "./types";
+import type {
+  ExamMode,
+  PracticeSource,
+  StatsResponse,
+  ThemeMode,
+} from "./types";
 
 type ActiveTab =
   "learn" | "practice" | "roadmap" | "exam" | "speaking" | "textbooks" | "hub";
@@ -56,6 +61,7 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
   const [tab, setTab] = useState<ActiveTab>("learn");
   const [activeStage, setActiveStage] = useState("A1.1");
+  const [practiceSource, setPracticeSource] = useState<PracticeSource>("stage");
   const [examInitialMode, setExamInitialMode] =
     useState<ExamMode>("limit_test");
   const [stats, setStats] = useState<StatsResponse | null>(null);
@@ -210,8 +216,9 @@ export function App() {
           <LearnStudio
             activeStage={activeStage}
             onStageChange={setActiveStage}
-            onStartPractice={(stage) => {
+            onStartPractice={(stage, source) => {
               setActiveStage(stage);
+              setPracticeSource(source ?? "stage");
               setTab("practice");
             }}
           />
@@ -221,6 +228,8 @@ export function App() {
           <PracticeArena
             activeStage={activeStage}
             onStageChange={setActiveStage}
+            practiceSource={practiceSource}
+            onPracticeSourceChange={setPracticeSource}
             onExerciseCompleted={() => refreshStats()}
             onOpenHub={() => setTab("hub")}
           />
@@ -236,6 +245,7 @@ export function App() {
             }}
             onPracticeStage={(stage) => {
               setActiveStage(stage);
+              setPracticeSource("stage");
               setTab("practice");
             }}
             onLimitTestStage={(stage) => {
@@ -302,6 +312,7 @@ export function App() {
           <Textbooks
             onPracticeStage={(stage) => {
               setActiveStage(stage);
+              setPracticeSource("stage");
               setTab("practice");
             }}
             onCurriculumUpdated={() => {

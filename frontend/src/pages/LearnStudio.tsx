@@ -1,7 +1,19 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Volume2 } from "lucide-react";
-import { getCurriculum, getStages, getTtsUrl } from "../api/client";
-import type { CurriculumResponse, StageSummary } from "../types";
+import { ArrowLeft, ArrowRight, Bookmark, Check, Volume2 } from "lucide-react";
+import {
+  getCurriculum,
+  getImmersionDigest,
+  getStages,
+  getTtsUrl,
+  promoteImmersionWords,
+} from "../api/client";
+import type {
+  CurriculumResponse,
+  ImmersionDigestResponse,
+  ImmersionVocabWord,
+  PracticeSource,
+  StageSummary,
+} from "../types";
 
 const STAGES = [
   "A1.1",
@@ -14,12 +26,12 @@ const STAGES = [
   "B2.2",
 ] as const;
 
-type StudyView = "grammar" | "vocab";
+type StudyView = "grammar" | "vocab" | "videos";
 
 interface LearnStudioProps {
   activeStage: string;
   onStageChange: (stage: string) => void;
-  onStartPractice: (stage: string) => void;
+  onStartPractice: (stage: string, source?: PracticeSource) => void;
 }
 
 function playTts(text: string): void {
@@ -41,6 +53,12 @@ export function LearnStudio({
   const [lessonIndex, setLessonIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [digest, setDigest] = useState<ImmersionDigestResponse | null>(null);
+  const [digestLoading, setDigestLoading] = useState(false);
+  const [digestError, setDigestError] = useState<string | null>(null);
+  const [selectedVideoId, setSelectedVideoId] = useState<string>("");
+  const [promotingTop, setPromotingTop] = useState(false);
+  const [savingWordKey, setSavingWordKey] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -81,6 +99,82 @@ export function LearnStudio({
       cancelled = true;
     };
   }, [activeStage]);
+
+  useEffect(() => {
+    if (view !== "videos") return;
+    let cancelled = false;
+    setDigestLoading(true);
+    setDigestError(null);
+    void getImmersionDigest(30, selectedVideoId || undefined)
+      .then((data) => {
+        if (!cancelled) setDigest(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDigestError(
+            err instanceof Error
+              ? err.message
+              : "Could not load watched video vocabulary.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDigestLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, selectedVideoId]);
+
+  async function handleSaveVideoWord(word: ImmersionVocabWord) {
+    const key = `${word.lemma}:${word.article}`;
+    setSavingWordKey(key);
+    setDigestError(null);
+    try {
+      const res = await promoteImmersionWords({
+        words: [{ lemma: word.lemma, article: word.article }],
+        stage_code: activeStage,
+      });
+      const vocabId = res.vocab_ids[0] ?? word.vocab_id;
+      setDigest((prev) => {
+        if (!prev) return prev;
+        let savedDelta = 0;
+        const words = prev.words.map((w) => {
+          if (w.id !== word.id) return w;
+          if (!w.already_saved) savedDelta = 1;
+          return { ...w, already_saved: true, vocab_id: vocabId };
+        });
+        return {
+          ...prev,
+          saved_count: prev.saved_count + savedDelta,
+          words,
+        };
+      });
+    } catch (err) {
+      setDigestError(
+        err instanceof Error ? err.message : "Could not save this word.",
+      );
+    } finally {
+      setSavingWordKey(null);
+    }
+  }
+
+  async function handlePromoteTopAndPractice() {
+    setPromotingTop(true);
+    setDigestError(null);
+    try {
+      await promoteImmersionWords({ top_n: 10, stage_code: activeStage });
+      onStartPractice(activeStage, "youtube");
+    } catch (err) {
+      setDigestError(
+        err instanceof Error
+          ? err.message
+          : "Could not add top video words to practice.",
+      );
+    } finally {
+      setPromotingTop(false);
+    }
+  }
 
   const stageSummary = stages.find((s) => s.code === activeStage);
   const concepts = curriculum?.concepts ?? [];
@@ -151,20 +245,31 @@ export function LearnStudio({
             >
               Vocabulary
             </button>
+            <button
+              type="button"
+              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-3 text-type-sm font-medium ${view === "videos" ? "bauhaus-btn-primary" : "border border-transparent"}`}
+              aria-pressed={view === "videos"}
+              onClick={() => setView("videos")}
+              style={view === "videos" ? undefined : { color: "var(--text)" }}
+            >
+              From your videos
+            </button>
           </div>
         </div>
 
-        <button
-          type="button"
-          className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-semibold"
-          onClick={() => onStartPractice(activeStage)}
-        >
-          <span>Practice {activeStage}</span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </button>
+        {view !== "videos" && (
+          <button
+            type="button"
+            className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-semibold"
+            onClick={() => onStartPractice(activeStage)}
+          >
+            <span>Practice {activeStage}</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
-      {curriculum && (
+      {curriculum && view !== "videos" && (
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="space-y-0.5">
             <h1 className="text-type-heading font-semibold">
@@ -186,7 +291,7 @@ export function LearnStudio({
         </div>
       )}
 
-      {error && (
+      {error && view !== "videos" && (
         <p
           role="alert"
           className="status-err m-0 rounded-md border px-4 py-3 text-type-sm"
@@ -195,7 +300,7 @@ export function LearnStudio({
         </p>
       )}
 
-      {loading && (
+      {loading && view !== "videos" && (
         <p className="text-type-body m-0" style={{ color: "var(--muted)" }}>
           Loading lessons for {activeStage}...
         </p>
@@ -467,6 +572,256 @@ export function LearnStudio({
             </div>
           )}
         </>
+      )}
+
+      {view === "videos" && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <h1 className="text-type-heading font-semibold">
+                From your videos
+              </h1>
+              {digest && (
+                <p
+                  className="text-type-sm m-0 tabular-nums"
+                  style={{ color: "var(--muted)" }}
+                >
+                  {digest.total_videos} videos watched ·{" "}
+                  {digest.total_mined_words} words mined
+                </p>
+              )}
+            </div>
+
+            {digest && digest.total_mined_words > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {digest.saved_count > 0 && (
+                  <button
+                    type="button"
+                    className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                    onClick={() => onStartPractice(activeStage, "youtube")}
+                  >
+                    <span>Practice saved</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() => void handlePromoteTopAndPractice()}
+                  disabled={promotingTop}
+                >
+                  <span>
+                    {promotingTop ? "Adding..." : "Add top 10 & practice"}
+                  </span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {digestError && (
+            <p
+              role="alert"
+              className="status-err m-0 rounded-md border px-4 py-3 text-type-sm"
+            >
+              {digestError}
+            </p>
+          )}
+
+          {digest && digest.videos.length > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-2"
+              role="group"
+              aria-label="Filter by video"
+            >
+              <button
+                type="button"
+                className={`ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-3 text-type-sm font-medium ${selectedVideoId === "" ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
+                aria-pressed={selectedVideoId === ""}
+                onClick={() => setSelectedVideoId("")}
+              >
+                All videos
+              </button>
+              {digest.videos.map((vid) => {
+                const label = vid.title.trim() || vid.video_id;
+                const active = selectedVideoId === vid.video_id;
+                return (
+                  <button
+                    key={vid.video_id}
+                    type="button"
+                    className={`ui-transition min-h-11 max-w-60 shrink-0 cursor-pointer truncate whitespace-nowrap rounded-md border px-3 text-type-sm font-medium ${active ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
+                    aria-pressed={active}
+                    onClick={() => setSelectedVideoId(vid.video_id)}
+                    title={label}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {digestLoading && (
+            <p className="text-type-body m-0" style={{ color: "var(--muted)" }}>
+              Loading mined vocabulary...
+            </p>
+          )}
+
+          {!digestLoading && digest && digest.total_mined_words === 0 && (
+            <div
+              className="rounded-xl border p-6"
+              style={{
+                backgroundColor: "var(--surface)",
+                borderColor: "var(--border)",
+              }}
+            >
+              <p
+                className="text-type-body m-0 max-w-[65ch]"
+                style={{ color: "var(--muted)" }}
+              >
+                Watch any German or English YouTube video with the
+                DeutschCompanion extension enabled, and your encountered German
+                vocabulary will appear here automatically.
+              </p>
+            </div>
+          )}
+
+          {!digestLoading && digest && digest.words.length > 0 && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {digest.words.map((word) => {
+                const speakText = word.article
+                  ? `${word.article} ${word.lemma}`
+                  : word.lemma;
+                const wordKey = `${word.lemma}:${word.article}`;
+                const isSaving = savingWordKey === wordKey;
+                return (
+                  <article
+                    key={`${word.id}-${word.lemma}-${word.article}`}
+                    className="flex flex-col justify-between gap-3 rounded-xl border p-4"
+                    style={{
+                      backgroundColor: "var(--surface)",
+                      borderColor: "var(--border)",
+                    }}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            {word.article && (
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-type-sm font-semibold gender-${word.article}`}
+                              >
+                                {word.article}
+                              </span>
+                            )}
+                            <span className="font-display text-type-body font-semibold">
+                              {word.lemma}
+                            </span>
+                          </div>
+                          {word.plural && (
+                            <p
+                              className="text-type-sm m-0"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              Plural: {word.plural}
+                            </p>
+                          )}
+                          <p
+                            className="text-type-sm m-0 tabular-nums"
+                            style={{ color: "var(--muted)" }}
+                          >
+                            Seen {word.hit_count}× · {word.distinct_videos}{" "}
+                            {word.distinct_videos === 1 ? "video" : "videos"}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                          <button
+                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                            type="button"
+                            onClick={() => playTts(speakText)}
+                            aria-label={`Listen to ${word.lemma}`}
+                          >
+                            <Volume2 className="h-4 w-4" aria-hidden="true" />
+                            <span>Listen</span>
+                          </button>
+                          <button
+                            className={`ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60 ${word.already_saved ? "status-ok border" : "bauhaus-btn-secondary"}`}
+                            type="button"
+                            onClick={() => void handleSaveVideoWord(word)}
+                            disabled={word.already_saved || isSaving}
+                            aria-label={
+                              word.already_saved
+                                ? `Saved ${word.lemma}`
+                                : `Save word ${word.lemma}`
+                            }
+                          >
+                            {word.already_saved ? (
+                              <>
+                                <Check className="h-4 w-4" aria-hidden="true" />
+                                <span>Saved</span>
+                              </>
+                            ) : (
+                              <>
+                                <Bookmark
+                                  className="h-4 w-4"
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {isSaving ? "Saving..." : "Save word"}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-0.5">
+                        {word.en && (
+                          <p className="text-type-body m-0">{word.en}</p>
+                        )}
+                        {word.vi && (
+                          <p
+                            className="text-type-sm m-0"
+                            style={{ color: "var(--muted)" }}
+                          >
+                            {word.vi}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {word.example_de && (
+                      <div
+                        className="space-y-0.5 border-t pt-2.5"
+                        style={{ borderColor: "var(--border)" }}
+                      >
+                        <p className="text-type-sm m-0 font-medium">
+                          {word.example_de}
+                        </p>
+                        {word.example_en && (
+                          <p
+                            className="text-type-sm m-0"
+                            style={{ color: "var(--muted)" }}
+                          >
+                            {word.example_en}
+                          </p>
+                        )}
+                        {word.example_vi && (
+                          <p
+                            className="text-type-sm m-0"
+                            style={{ color: "var(--muted)" }}
+                          >
+                            {word.example_vi}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

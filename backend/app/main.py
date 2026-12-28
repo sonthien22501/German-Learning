@@ -18,6 +18,11 @@ from app.nlp.german_tagger import annotate_german_text
 from app.services.exam_service import start_exam, submit_exam
 from app.services.exercise_engine import get_next_exercise, submit_exercise
 from app.services.gemini_client import GeminiClient
+from app.services.immersion_service import (
+    get_immersion_digest,
+    promote_immersion_words,
+    record_immersion_cues,
+)
 from app.services.knowledge_service import (
     create_knowledge_item,
     create_resource,
@@ -130,8 +135,15 @@ class SubtitleCueInput(BaseModel):
 
 class SubtitleEnrichRequest(BaseModel):
     video_id: str | None = None
+    video_title: str | None = None
     include_translations: bool = True
     cues: list[SubtitleCueInput] = Field(..., max_length=100)
+
+
+class ImmersionPromoteRequest(BaseModel):
+    words: list[dict[str, str]] | None = None
+    top_n: int = Field(default=10, ge=1, le=50)
+    stage_code: str | None = None
 
 
 class SaveVocabRequest(BaseModel):
@@ -300,11 +312,36 @@ def api_subtitles_enrich(payload: SubtitleEnrichRequest) -> dict[str, Any]:
             gemini=gemini,
             include_translations=payload.include_translations,
         )
+        if payload.video_id:
+            record_immersion_cues(conn, payload.video_id, payload.video_title or "", result["cues"])
     return {
         "video_id": payload.video_id,
         "gemini_enabled": result["gemini_enabled"],
         "cues": result["cues"],
     }
+
+
+@app.get("/api/immersion/digest")
+def api_immersion_digest(
+    limit: int = Query(default=30, ge=1, le=200),
+    video_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return get_immersion_digest(conn, limit=limit, video_id=video_id or None)
+
+
+@app.post("/api/immersion/promote")
+def api_immersion_promote(payload: ImmersionPromoteRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        try:
+            return promote_immersion_words(
+                conn,
+                words=payload.words,
+                top_n=payload.top_n,
+                stage_code=payload.stage_code,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/vocab/save")
@@ -321,11 +358,14 @@ def api_exercises_next(
     stage: str = Query(default="A1.1"),
     mode: str = Query(default="practice"),
     types: str | None = Query(default=None),
+    source: str | None = Query(default=None),
 ) -> dict[str, Any]:
     type_list = [t.strip() for t in types.split(",") if t.strip()] if types else None
     gemini = GeminiClient()
     with _open_db() as conn:
-        return get_next_exercise(conn, stage=stage, mode=mode, types=type_list, gemini=gemini)
+        return get_next_exercise(
+            conn, stage=stage, mode=mode, types=type_list, gemini=gemini, source=source
+        )
 
 
 @app.post("/api/exercises/submit")

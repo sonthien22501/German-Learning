@@ -16,6 +16,7 @@ import type {
   ExerciseResponse,
   ExerciseSubmitResponse,
   ExerciseType,
+  PracticeSource,
 } from "../types";
 
 const STAGES = [
@@ -41,6 +42,8 @@ const TYPE_OPTIONS: Array<{ value: "all" | ExerciseType; label: string }> = [
 interface PracticeArenaProps {
   activeStage: string;
   onStageChange: (stage: string) => void;
+  practiceSource?: PracticeSource;
+  onPracticeSourceChange?: (src: PracticeSource) => void;
   onExerciseCompleted?: (correct: boolean) => void;
   onOpenHub?: () => void;
 }
@@ -70,9 +73,20 @@ function getArticleOptionClass(opt: string, selected: boolean): string {
 export function PracticeArena({
   activeStage,
   onStageChange,
+  practiceSource,
+  onPracticeSourceChange,
   onExerciseCompleted,
   onOpenHub,
 }: PracticeArenaProps) {
+  const [internalSource, setInternalSource] = useState<PracticeSource>("stage");
+  const effectiveSource = practiceSource ?? internalSource;
+  const setSource = (next: PracticeSource) => {
+    if (onPracticeSourceChange) {
+      onPracticeSourceChange(next);
+    } else {
+      setInternalSource(next);
+    }
+  };
   const [selectedType, setSelectedType] = useState<"all" | ExerciseType>("all");
   const [showAllArticles, setShowAllArticles] = useState(true);
   const [exercise, setExercise] = useState<ExerciseResponse | null>(null);
@@ -96,14 +110,19 @@ export function PracticeArena({
     setShowRule(false);
     try {
       const types = selectedType === "all" ? undefined : [selectedType];
-      const next = await getNextExercise(activeStage, "practice", types);
+      const next = await getNextExercise(
+        activeStage,
+        "practice",
+        types,
+        effectiveSource,
+      );
       setExercise(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load exercise.");
     } finally {
       setLoading(false);
     }
-  }, [activeStage, selectedType]);
+  }, [activeStage, selectedType, effectiveSource]);
 
   useEffect(() => {
     void loadNext();
@@ -227,6 +246,30 @@ export function PracticeArena({
                   {opt.label}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="focus-select"
+              className="text-type-sm font-medium"
+              style={{ color: "var(--muted)" }}
+            >
+              Focus
+            </label>
+            <select
+              id="focus-select"
+              value={effectiveSource}
+              onChange={(e) => setSource(e.target.value as PracticeSource)}
+              className="min-h-11 cursor-pointer rounded-md border px-3 text-type-sm font-medium"
+              style={{
+                backgroundColor: "var(--surface)",
+                borderColor: "var(--border-strong)",
+                color: "var(--text)",
+              }}
+            >
+              <option value="stage">Stage</option>
+              <option value="youtube">YouTube words</option>
             </select>
           </div>
 

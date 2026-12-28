@@ -136,6 +136,7 @@ export type BackgroundRequest =
       type: "ENRICH_CUES";
       backendUrl?: string;
       videoId?: string | null;
+      videoTitle?: string | null;
       includeTranslations?: boolean;
       cues: AlignedCue[];
     }
