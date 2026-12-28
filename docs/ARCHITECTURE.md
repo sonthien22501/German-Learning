@@ -73,7 +73,7 @@ deutsch-companion/
 - `GET /api/stages` -> `[{code, title_de, title_en, title_vi, order_index, unlocked, mastered, concept_count, mastered_concepts, vocab_count}]`
 - `GET /api/stages/{code}/curriculum` -> `{stage, concepts: [...], vocab: [...]}`
 - `POST /api/annotate` `{text}` -> `{text, tokens: [{text, is_noun, lemma, article, plural, omitted_article, grammar_role, en, vi}]}`
-- `GET /api/exercises/next?stage=A1.1&mode=practice&types=...` -> `{exercise_id, question_hash, stage, concept_id, exercise_type, prompt_de, prompt_en, prompt_vi, annotated_tokens, options, expected_hint, grammar_rule: {title_de, title_en, title_vi, explanation_en, explanation_vi}}`
+- `GET /api/exercises/next?stage=A1.1&mode=practice&types=...&source=youtube&vocab_ids=...` -> `{exercise_id, question_hash, stage, concept_id, exercise_type, prompt_de, prompt_en, prompt_vi, annotated_tokens, options, expected_hint, grammar_rule: {title_de, title_en, title_vi, explanation_en, explanation_vi}}`
 - `POST /api/exercises/submit` `{exercise_id, question_hash, concept_id, vocab_id, answer}` -> `{correct, expected_answer, user_answer, explanation_en, explanation_vi, annotated_solution, next_review_days, variant_queued}`
 - `POST /api/exams/start` `{stage, mode}` (`revision|mock_exam|limit_test`) -> `{exam_id, stage, mode, pass_threshold, questions: [...]}`
 - `POST /api/exams/{exam_id}/submit` `{answers: [{question_id, answer}]}` -> `{exam_id, score_pct, passed, unlocked_next_stage, results: [...]}`
@@ -82,7 +82,11 @@ deutsch-companion/
 - `GET /api/daemon/ticker` -> `{vocab_id, article, lemma, plural, en, vi, stage, example_de, example_en, example_vi, tip?}`
 - `POST /api/daemon/snooze` `{minutes, words_completed}` -> `{snoozed_until, accepted, required_words}`
 - `GET /api/stats` -> `{today_completed, total_completed, mastered_concepts, total_concepts, active_stage, weak_concepts: [...]}`
-- `POST /api/subtitles/enrich` `{video_id?, cues: [{index, start_ms, end_ms, text_de, text_en?, text_vi?}], include_translations?}` (max 100 cues) -> `{video_id, gemini_enabled, cues: [{..., translation_source, tokens: [...]}]}`
+- `POST /api/subtitles/enrich` `{video_id?, video_title?, cues: [{index, start_ms, end_ms, text_de, text_en?, text_vi?, source_lang?}], include_translations?}` (max 100 cues; supports DE/EN/VI/auto -> German immersion + passive immersion vocab mining) -> `{video_id, gemini_enabled, cues: [{..., translation_source, tokens: [...]}]}`
+- `POST /api/lookup` `{word, sentence_de?, sentence_en?, sentence_vi?}` -> `{word, lemma, pos, article, plural, en, vi, note_en, note_vi, source}` (SQLite-cached any-word contextual dictionary)
+- `GET /api/immersion/digest?limit=30&video_id=` -> `{total_videos, total_mined_words, saved_count, videos: [...], words: [...]}`
+- `POST /api/immersion/promote` `{words?, top_n?: 10, stage_code?}` -> `{promoted_count, already_saved_count, vocab_ids, items}`
+- `POST /api/vocab/expand` `{stage_code, topic?, count?: 15}` -> `{stage_code, topic, gemini_enabled, added_count, skipped_duplicates, total_stage_vocab, items}`
 - `POST /api/vocab/save` `{lemma, article, plural?, en, vi, stage_code?, example_de?, example_en?, example_vi?}` -> `{vocab_id, already_saved, stage_code, lemma, article, plural, en, vi, example_de, example_en, example_vi}`
 - `GET /api/textbooks` -> `{books_dir, total_books, total_pages, completed_pages, coverage_pct, books: [...], totals: {...}}`
 - `POST /api/textbooks/scan` -> registers `*.pdf` under `DEUTSCH_BOOKS_DIR` (default `German/`) with contiguous `1..total_pages` pending rows
