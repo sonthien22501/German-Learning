@@ -1,0 +1,330 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { YouTubeSubtitleController } from "../src/content/youtubeController";
+import {
+  DEFAULT_SETTINGS,
+  type BackgroundRequest,
+  type BackgroundResponse,
+  type EnrichedCue,
+} from "../src/types";
+
+function makeEnrichedCue(
+  text_de: string,
+  start_ms = 1000,
+  end_ms = 4000,
+): EnrichedCue {
+  return {
+    index: 0,
+    start_ms,
+    end_ms,
+    text_de,
+    text_en: `EN: ${text_de}`,
+    text_vi: `VI: ${text_de}`,
+    tokens: [
+      {
+        text: "Buch",
+        is_noun: true,
+        lemma: "Buch",
+        article: "das",
+        plural: "die Bücher",
+        omitted_article: true,
+        grammar_role: "noun",
+        en: "book",
+        vi: "quyển sách",
+      },
+    ],
+  };
+}
+
+function setupYouTubeDom() {
+  document.body.innerHTML = `
+    <div id="movie_player">
+      <video></video>
+      <div class="ytp-caption-window-container">
+        <span class="ytp-caption-segment"></span>
+      </div>
+      <div class="ytp-chrome-bottom">
+        <div class="ytp-right-controls"></div>
+      </div>
+    </div>
+  `;
+  const video = document.querySelector("video") as HTMLVideoElement;
+  let paused = false;
+  let currentTime = 2;
+  const pauseSpy = vi.fn(() => {
+    paused = true;
+  });
+  const playSpy = vi.fn(() => {
+    paused = false;
+    return Promise.resolve();
+  });
+  Object.defineProperty(video, "paused", {
+    get: () => paused,
+    configurable: true,
+  });
+  Object.defineProperty(video, "currentTime", {
+    get: () => currentTime,
+    set: (v: number) => {
+      currentTime = v;
+    },
+    configurable: true,
+  });
+  video.pause = pauseSpy;
+  video.play = playSpy;
+
+  return {
+    player: document.querySelector("#movie_player") as HTMLElement,
+    video,
+    pauseSpy,
+    playSpy,
+    setPaused: (value: boolean) => {
+      paused = value;
+    },
+  };
+}
+
+describe("YouTubeSubtitleController", () => {
+  beforeEach(() => {
+    document.head.innerHTML = "";
+    document.body.innerHTML = "";
+  });
+
+  it("auto-pauses playing video on noun inspect and resumes on close, never unpausing user-paused video", async () => {
+    const { player, video, pauseSpy, playSpy, setPaused } = setupYouTubeDom();
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [{ tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: "Buch" }] }],
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      sendMessage: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          video_id: "vid1",
+          gemini_enabled: false,
+          cues: [makeEnrichedCue("Buch")],
+        },
+      } satisfies BackgroundResponse),
+    });
+
+    controller.start();
+    await controller.handleNavigate("vid1");
+    video.dispatchEvent(new Event("timeupdate"));
+
+    const host = player.querySelector("[data-dc-overlay]") as HTMLElement;
+    expect(host?.shadowRoot).not.toBeNull();
+
+    // Case 1: video was playing -> pause on click, resume on Escape
+    setPaused(false);
+    (
+      host.shadowRoot!.querySelector(".dc-token-noun") as HTMLButtonElement
+    ).click();
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Case 2: video was already paused by user -> stay paused on close
+    pauseSpy.mockClear();
+    playSpy.mockClear();
+    setPaused(true);
+    (
+      host.shadowRoot!.querySelector(".dc-token-noun") as HTMLButtonElement
+    ).click();
+    expect(pauseSpy).not.toHaveBeenCalled();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(playSpy).not.toHaveBeenCalled();
+
+    controller.destroy();
+  });
+
+  it("ignores stale ENRICH_CUES responses after SPA navigation to a new video", async () => {
+    const { player, video } = setupYouTubeDom();
+    let resolveVideoA!: (value: BackgroundResponse) => void;
+    const videoAPromise = new Promise<BackgroundResponse>((resolve) => {
+      resolveVideoA = resolve;
+    });
+
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [{ tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: "Cue" }] }],
+    });
+
+    const sendMessage = vi.fn().mockImplementation((msg: BackgroundRequest) => {
+      if (msg.type === "ENRICH_CUES" && msg.videoId === "videoA") {
+        return videoAPromise;
+      }
+      return Promise.resolve({
+        ok: true,
+        data: {
+          video_id: "videoB",
+          gemini_enabled: false,
+          cues: [makeEnrichedCue("VideoB")],
+        },
+      } satisfies BackgroundResponse);
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      sendMessage,
+    });
+
+    controller.start();
+    const navA = controller.handleNavigate("videoA");
+    // Allow microtasks to kick off videoA's ENRICH_CUES request
+    await Promise.resolve();
+    await Promise.resolve();
+
+    await controller.handleNavigate("videoB");
+    video.dispatchEvent(new Event("timeupdate"));
+
+    // Resolve stale videoA response late
+    resolveVideoA({
+      ok: true,
+      data: {
+        video_id: "videoA",
+        gemini_enabled: false,
+        cues: [makeEnrichedCue("STALE_VIDEO_A")],
+      },
+    });
+    await navA;
+    video.dispatchEvent(new Event("timeupdate"));
+
+    const host = player.querySelector("[data-dc-overlay]") as HTMLElement;
+    expect(host.shadowRoot!.querySelector(".dc-line-en")?.textContent).toBe(
+      "EN: VideoB",
+    );
+    expect(host.shadowRoot!.textContent).not.toContain("STALE_VIDEO_A");
+
+    controller.destroy();
+  });
+
+  it("toggles dc-hide-native-captions class based on enabled and hideNativeCaptions", () => {
+    const { player } = setupYouTubeDom();
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: {
+        ...DEFAULT_SETTINGS,
+        enabled: true,
+        hideNativeCaptions: true,
+      },
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(""),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage: vi.fn().mockResolvedValue({ ok: false, error: "off" }),
+    });
+
+    controller.start();
+    expect(player.classList.contains("dc-hide-native-captions")).toBe(true);
+
+    controller.applySettings({ ...DEFAULT_SETTINGS, enabled: false });
+    expect(player.classList.contains("dc-hide-native-captions")).toBe(false);
+
+    controller.destroy();
+  });
+
+  it("falls back to live DOM .ytp-caption-segment mutations when captionTracks is empty", async () => {
+    const { player } = setupYouTubeDom();
+    const sendMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        video_id: "live1",
+        gemini_enabled: false,
+        cues: [makeEnrichedCue("Live Satz")],
+      },
+    } satisfies BackgroundResponse);
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue("<html>no tracks</html>"),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage,
+    });
+
+    controller.start();
+    await controller.handleNavigate("live1");
+
+    const seg = player.querySelector(".ytp-caption-segment") as HTMLElement;
+    seg.textContent = "Live Satz";
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "ENRICH_CUES",
+        cues: [expect.objectContaining({ text_de: "Live Satz" })],
+      }),
+    );
+
+    const host = player.querySelector("[data-dc-overlay]") as HTMLElement;
+    expect(host.shadowRoot!.querySelector(".dc-line-vi")?.textContent).toBe(
+      "VI: Live Satz",
+    );
+
+    controller.destroy();
+  });
+
+  it("handles Alt+D, Alt+A, and Alt+ArrowLeft keyboard shortcuts", async () => {
+    const { video } = setupYouTubeDom();
+    video.currentTime = 3.2;
+    const onSettingsChange = vi.fn();
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [{ tStartMs: 1000, dDurationMs: 4000, segs: [{ utf8: "Buch" }] }],
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange,
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      sendMessage: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          video_id: "vid1",
+          gemini_enabled: false,
+          cues: [makeEnrichedCue("Buch", 1000, 5000)],
+        },
+      } satisfies BackgroundResponse),
+    });
+
+    controller.start();
+    await controller.handleNavigate("vid1");
+    video.dispatchEvent(new Event("timeupdate"));
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "d", altKey: true }),
+    );
+    expect(onSettingsChange).toHaveBeenCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "a", altKey: true }),
+    );
+    expect(onSettingsChange).toHaveBeenCalledWith(
+      expect.objectContaining({ showAllArticles: true }),
+    );
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true }),
+    );
+    expect(video.currentTime).toBeCloseTo(1.0, 2);
+
+    controller.destroy();
+  });
+});
