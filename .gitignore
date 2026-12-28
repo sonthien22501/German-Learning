@@ -26,3 +26,10 @@ macos-daemon/.swiftpm/
 .env.local
 *.log
 tmp/
+
+# Local Textbooks (never commit large copyrighted PDFs/archives)
+*.zip
+*.pdf
+German/
+books/
+
