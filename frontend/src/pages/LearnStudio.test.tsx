@@ -17,6 +17,9 @@ vi.mock("../api/client", async () => {
     getEncounteredWords: vi.fn(),
     recordWordEncounter: vi.fn(),
     saveVocabWord: vi.fn(),
+    completeHabitQuiz: vi.fn(),
+    getPrefs: vi.fn(),
+    updatePrefs: vi.fn(),
   };
 });
 
@@ -128,6 +131,14 @@ describe("LearnStudio", () => {
       counts: { all: 0, weak: 0, mastered: 0, media: 0, lookup: 0 },
       items: [],
     });
+    vi.mocked(client.completeHabitQuiz).mockResolvedValue({
+      updated_count: 1,
+      words_completed_since_snooze: 1,
+      required_snooze_words: 3,
+      source: "learn",
+    });
+    vi.mocked(client.getPrefs).mockResolvedValue({ write_rep_target: 1 });
+    vi.mocked(client.updatePrefs).mockResolvedValue({ write_rep_target: 1 });
   });
 
   it("opens on Guided session (Teach -> Remember -> Exercise) with no spoilers and re-queueing", async () => {
@@ -823,5 +834,58 @@ describe("LearnStudio", () => {
     // Enter on empty box advances cleanly to next word
     fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByText("essen")).toBeInTheDocument();
+  });
+
+  it("syncs remembered words to SQLite via completeHabitQuiz and syncs writing reps via prefs API", async () => {
+    vi.mocked(client.getPrefs).mockResolvedValueOnce({ write_rep_target: 5 });
+    vi.mocked(client.updatePrefs).mockResolvedValueOnce({
+      write_rep_target: 10,
+    });
+    vi.mocked(client.getCurriculum).mockResolvedValueOnce({
+      ...MOCK_CURRICULUM,
+      stage: {
+        ...MOCK_CURRICULUM.stage,
+        learned_vocab_count: 1,
+      },
+      vocab: [
+        { ...MOCK_CURRICULUM.vocab[0], learned: false },
+        { ...MOCK_CURRICULUM.vocab[1], learned: true },
+      ],
+    });
+
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Kaffee")).toBeInTheDocument();
+    expect(screen.getByText(/2 words · 1 learned/i)).toBeInTheDocument();
+
+    const repSelect = screen.getByLabelText(/Writing reps/i);
+    await waitFor(() => {
+      expect(repSelect).toHaveValue("5");
+    });
+
+    fireEvent.change(repSelect, { target: { value: "1" } });
+    expect(client.updatePrefs).toHaveBeenCalledWith({ write_rep_target: 1 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Next word" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start memory check" }));
+    fireEvent.click(screen.getByRole("button", { name: /Reveal answer/i }));
+    const postInput = screen.getByLabelText(/Write it down once/i);
+    fireEvent.change(postInput, { target: { value: "der Kaffee" } });
+    fireEvent.click(screen.getByRole("button", { name: /I remember it/i }));
+
+    await waitFor(() => {
+      expect(client.completeHabitQuiz).toHaveBeenCalledWith({
+        vocab_ids: ["v_1"],
+        correct_count: 1,
+        source: "learn",
+      });
+    });
+    expect(screen.getByText(/2 words · 2 learned/i)).toBeInTheDocument();
   });
 });

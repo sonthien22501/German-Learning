@@ -13,14 +13,17 @@ import {
 } from "lucide-react";
 import {
   annotateText,
+  completeHabitQuiz,
   expandStageVocab,
   getCurriculum,
   getEncounteredWords,
   getImmersionDigest,
+  getPrefs,
   getStages,
   promoteImmersionWords,
   recordWordEncounter,
   saveVocabWord,
+  updatePrefs,
 } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
 import { UmlautBar } from "../components/UmlautBar";
@@ -245,6 +248,7 @@ export function LearnStudio({
   const rememberInputRef = useRef<HTMLInputElement | null>(null);
   const rememberPostInputRef = useRef<HTMLInputElement | null>(null);
   const recordedTeachIdsRef = useRef<Set<string>>(new Set());
+  const repTargetDirtyRef = useRef(false);
 
   // Seen words personal wordbook state
   const [seenData, setSeenData] = useState<EncounteredWordsResponse | null>(
@@ -371,6 +375,27 @@ export function LearnStudio({
   useEffect(() => {
     refreshStages();
   }, [activeStage, refreshStages]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getPrefs()
+      .then((prefs) => {
+        if (cancelled || repTargetDirtyRef.current || !prefs) return;
+        const val = Number(prefs.write_rep_target);
+        if (WRITE_REP_OPTIONS.some((opt) => opt.value === val)) {
+          setRepTarget(val);
+          try {
+            window.localStorage.setItem(WRITE_REP_STORAGE_KEY, String(val));
+          } catch {
+            // ignore storage errors
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const signal = { cancelled: false };
@@ -554,12 +579,14 @@ export function LearnStudio({
   }
 
   function handleChangeRepTarget(next: number) {
+    repTargetDirtyRef.current = true;
     setRepTarget(next);
     try {
       window.localStorage.setItem(WRITE_REP_STORAGE_KEY, String(next));
     } catch {
       // ignore storage errors
     }
+    void updatePrefs({ write_rep_target: next }).catch(() => undefined);
   }
 
   function handleLogTeachRep(expected: string) {
@@ -689,6 +716,29 @@ export function LearnStudio({
     setRememberedIds((prev) =>
       prev.includes(current.id) ? prev : [...prev, current.id],
     );
+    void completeHabitQuiz({
+      vocab_ids: [current.id],
+      correct_count: 1,
+      source: "learn",
+    }).catch(() => undefined);
+    if (!current.learned) {
+      setCurriculum((prev) => {
+        if (!prev) return prev;
+        const prevLearned =
+          prev.stage.learned_vocab_count ??
+          prev.vocab.filter((v) => v.learned).length;
+        return {
+          ...prev,
+          stage: {
+            ...prev.stage,
+            learned_vocab_count: prevLearned + 1,
+          },
+          vocab: prev.vocab.map((v) =>
+            v.id === current.id ? { ...v, learned: true } : v,
+          ),
+        };
+      });
+    }
     setRecallQueue(rest);
     setRevealed(false);
     setRememberTyped("");
@@ -958,15 +1008,18 @@ export function LearnStudio({
                 {curriculum.stage.title_en} · {curriculum.stage.title_vi}
               </p>
             </div>
-            {stageSummary && (
-              <p
-                className="text-type-sm m-0 tabular-nums"
-                style={{ color: "var(--muted)" }}
-              >
-                {vocab.length} words · {stageSummary.mastered_concepts}/
-                {stageSummary.concept_count} mastered
-              </p>
-            )}
+            <p
+              className="text-type-sm m-0 tabular-nums"
+              style={{ color: "var(--muted)" }}
+            >
+              {vocab.length} words ·{" "}
+              {curriculum.stage.learned_vocab_count ??
+                vocab.filter((v) => v.learned).length}{" "}
+              learned
+              {stageSummary
+                ? ` · ${stageSummary.mastered_concepts}/${stageSummary.concept_count} mastered`
+                : ""}
+            </p>
           </div>
         )}
 

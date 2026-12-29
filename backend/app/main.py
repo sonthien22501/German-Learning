@@ -262,6 +262,10 @@ class ResourceUpdateRequest(BaseModel):
     is_bookmarked: bool | None = None
 
 
+class UserPrefsUpdateRequest(BaseModel):
+    write_rep_target: int = Field(ge=0, le=50)
+
+
 @app.get("/api/health")
 def api_health() -> dict[str, Any]:
     with _open_db() as conn:
@@ -315,6 +319,7 @@ def api_stages() -> list[dict[str, Any]]:
 
 @app.get("/api/stages/{code}/curriculum")
 def api_stage_curriculum(code: str) -> dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).isoformat()
     with _open_db() as conn:
         stage_row = conn.execute("SELECT * FROM stages WHERE code = ?", (code,)).fetchone()
         if stage_row is None:
@@ -326,17 +331,75 @@ def api_stage_curriculum(code: str) -> dict[str, Any]:
             d = dict(c)
             d["examples"] = json.loads(d.pop("examples_json", "[]") or "[]")
             concepts.append(d)
-        vocab = [
-            dict(v)
-            for v in conn.execute(
-                "SELECT * FROM vocab_items WHERE stage_code = ? AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY lemma",
-                (code,),
-            ).fetchall()
-        ]
+        vocab_rows = conn.execute(
+            """
+            SELECT
+                v.*,
+                COALESCE(u.attempts, 0) AS attempts,
+                COALESCE(u.correct_count, 0) AS correct_count,
+                COALESCE(u.mastery_score, 0.0) AS mastery_score,
+                u.next_review_at AS next_review_at
+            FROM vocab_items v
+            LEFT JOIN user_vocab_mastery u ON u.vocab_id = v.id
+            WHERE v.stage_code = ?
+              AND (v.en NOT LIKE '[DE]%' AND v.vi NOT LIKE '[DE]%' AND trim(v.en) != '' AND trim(v.vi) != '')
+            ORDER BY
+                CASE
+                    WHEN u.next_review_at IS NOT NULL AND u.next_review_at <= ? THEN 0
+                    WHEN COALESCE(u.correct_count, 0) = 0 THEN 1
+                    ELSE 2
+                END ASC,
+                COALESCE(u.next_review_at, '') ASC,
+                v.lemma ASC
+            """,
+            (code, now_iso),
+        ).fetchall()
+        vocab: list[dict[str, Any]] = []
+        learned_vocab_count = 0
+        for row in vocab_rows:
+            item = dict(row)
+            correct_count = int(item.pop("correct_count", 0) or 0)
+            is_learned = correct_count > 0
+            if is_learned:
+                learned_vocab_count += 1
+            item["learned"] = is_learned
+            item["attempts"] = int(item.get("attempts") or 0)
+            item["mastery_score"] = float(item.get("mastery_score") or 0.0)
+            vocab.append(item)
         stage_dict = dict(stage_row)
         stage_dict["unlocked"] = bool(stage_dict["unlocked"])
         stage_dict["mastered"] = bool(stage_dict["mastered"])
+        stage_dict["learned_vocab_count"] = learned_vocab_count
         return {"stage": stage_dict, "concepts": concepts, "vocab": vocab}
+
+
+@app.get("/api/prefs")
+def api_get_prefs() -> dict[str, Any]:
+    with _open_db() as conn:
+        row = conn.execute("SELECT value FROM user_prefs WHERE key = 'write_rep_target'").fetchone()
+    try:
+        rep_target = int(row["value"]) if row is not None else 1
+    except (TypeError, ValueError):
+        rep_target = 1
+    return {"write_rep_target": max(0, min(50, rep_target))}
+
+
+@app.put("/api/prefs")
+def api_put_prefs(payload: UserPrefsUpdateRequest) -> dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _open_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_prefs (key, value, updated_at)
+            VALUES ('write_rep_target', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at
+            """,
+            (str(payload.write_rep_target), now_iso),
+        )
+        conn.commit()
+    return {"write_rep_target": payload.write_rep_target}
 
 
 @app.post("/api/annotate")

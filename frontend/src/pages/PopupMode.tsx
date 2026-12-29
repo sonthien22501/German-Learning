@@ -15,10 +15,12 @@ import {
   completeHabitQuiz,
   getCurriculum,
   getNextExercise,
+  getPrefs,
   getTicker,
   recordWordEncounter,
   requestSnooze,
   submitExercise,
+  updatePrefs,
 } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
 import { RandomTipSpotlight } from "../components/RandomTipSpotlight";
@@ -145,6 +147,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   const rememberInputRef = useRef<HTMLInputElement>(null);
   const rememberPostInputRef = useRef<HTMLInputElement>(null);
   const recordedEncounterIdsRef = useRef<Set<string>>(new Set());
+  const repTargetDirtyRef = useRef(false);
 
   const roundWords: VocabItem[] = (() => {
     if (stageVocab.length === 0) return [];
@@ -244,6 +247,27 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   }, [loadTicker]);
 
   useEffect(() => {
+    let cancelled = false;
+    void getPrefs()
+      .then((prefs) => {
+        if (cancelled || repTargetDirtyRef.current || !prefs) return;
+        const val = Number(prefs.write_rep_target);
+        if (WRITE_REP_OPTIONS.some((opt) => opt.value === val)) {
+          setRepTarget(val);
+          try {
+            window.localStorage.setItem(WRITE_REP_STORAGE_KEY, String(val));
+          } catch {
+            // ignore storage errors
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     void loadCurriculum();
   }, [loadCurriculum]);
 
@@ -289,12 +313,14 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   }
 
   function handleChangeRepTarget(next: number) {
+    repTargetDirtyRef.current = true;
     setRepTarget(next);
     try {
       window.localStorage.setItem(WRITE_REP_STORAGE_KEY, String(next));
     } catch {
       // ignore storage errors
     }
+    void updatePrefs({ write_rep_target: next }).catch(() => undefined);
   }
 
   function handleLogTeachRep(expected: string) {

@@ -42,6 +42,7 @@ import type {
   TextbooksSummaryResponse,
   ThemeMode,
   TickerItem,
+  UserPrefsResponse,
   VocabEncounterResponse,
   VocabExpandResponse,
   WordLookupResponse,
@@ -346,6 +347,20 @@ export function completeHabitQuiz(payload: {
 
 export function getStats(): Promise<StatsResponse> {
   return requestJson<StatsResponse>("/stats");
+}
+
+export function getPrefs(): Promise<UserPrefsResponse> {
+  return requestJson<UserPrefsResponse>("/prefs");
+}
+
+export function updatePrefs(payload: {
+  write_rep_target: number;
+}): Promise<UserPrefsResponse> {
+  return requestJson<UserPrefsResponse>("/prefs", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export function getTextbooks(): Promise<TextbooksSummaryResponse> {

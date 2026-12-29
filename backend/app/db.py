@@ -4,6 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 
+from app.a11_core_seed import seed_a11_core_pack
 from app.knowledge_seed import seed_knowledge_and_resources
 from app.seed_data import EXERCISE_TEMPLATES, GRAMMAR_CONCEPTS, STAGES, VOCAB_ITEMS
 from app.survival_seed import seed_survival_pack
@@ -287,6 +288,12 @@ CREATE TABLE IF NOT EXISTS encountered_words (
     first_seen_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_prefs (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -433,4 +440,5 @@ def seed_database(conn: sqlite3.Connection) -> None:
     )
     seed_knowledge_and_resources(conn)
     seed_survival_pack(conn)
+    seed_a11_core_pack(conn)
     conn.commit()

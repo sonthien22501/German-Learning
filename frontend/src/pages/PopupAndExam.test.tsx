@@ -28,6 +28,8 @@ vi.mock("../api/client", async () => {
     getCurriculum: vi.fn(),
     recordWordEncounter: vi.fn(),
     completeHabitQuiz: vi.fn(),
+    getPrefs: vi.fn(),
+    updatePrefs: vi.fn(),
   };
 });
 
@@ -200,6 +202,10 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
       required_snooze_words: 3,
       source: "popup",
     });
+    vi.mocked(client.getPrefs).mockReset();
+    vi.mocked(client.getPrefs).mockResolvedValue({ write_rep_target: 1 });
+    vi.mocked(client.updatePrefs).mockReset();
+    vi.mocked(client.updatePrefs).mockResolvedValue({ write_rep_target: 1 });
   });
 
   it("keeps Snooze 30m disabled until 3 exercises are completed, then calls requestSnooze(30, 3)", async () => {
@@ -832,6 +838,7 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
     window.localStorage.setItem("dc_write_rep_target", "3");
     vi.mocked(client.getTicker).mockResolvedValueOnce(TICKER_ITEM);
     vi.mocked(client.getCurriculum).mockResolvedValueOnce(SAMPLE_CURRICULUM);
+    vi.mocked(client.getPrefs).mockResolvedValueOnce({ write_rep_target: 3 });
 
     render(<PopupMode activeStage="A1.1" />);
 
@@ -847,5 +854,24 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next 3 words" }));
     expect(await screen.findByText("Kaffee")).toBeInTheDocument();
     expect(screen.getByText("Word 1 of 3")).toBeInTheDocument();
+  });
+
+  it("hydrates and updates write rep target via shared prefs API", async () => {
+    vi.mocked(client.getTicker).mockResolvedValueOnce(TICKER_ITEM);
+    vi.mocked(client.getPrefs).mockResolvedValueOnce({ write_rep_target: 5 });
+    vi.mocked(client.updatePrefs).mockResolvedValueOnce({
+      write_rep_target: 3,
+    });
+
+    render(<PopupMode activeStage="A1.1" />);
+
+    const repSelect = await screen.findByLabelText(/^Reps$/i);
+    await waitFor(() => {
+      expect(repSelect).toHaveValue("5");
+    });
+
+    fireEvent.change(repSelect, { target: { value: "3" } });
+    expect(client.updatePrefs).toHaveBeenCalledWith({ write_rep_target: 3 });
+    expect(window.localStorage.getItem("dc_write_rep_target")).toBe("3");
   });
 });

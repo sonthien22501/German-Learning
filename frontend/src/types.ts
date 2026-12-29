@@ -47,6 +47,7 @@ export interface StageDetail {
   order_index: number;
   unlocked: boolean;
   mastered: boolean;
+  learned_vocab_count?: number;
 }
 
 export interface GrammarConcept {
@@ -74,6 +75,14 @@ export interface VocabItem {
   example_de: string;
   example_en: string;
   example_vi: string;
+  learned?: boolean;
+  attempts?: number;
+  mastery_score?: number;
+  next_review_at?: string | null;
+}
+
+export interface UserPrefsResponse {
+  write_rep_target: number;
 }
 
 export interface CurriculumResponse {
