@@ -3,7 +3,19 @@ import DeutschCompanionCore
 import WebKit
 
 @MainActor
-final class PopupWindow: NSObject, WKNavigationDelegate {
+private final class FocusablePopupPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        NSApp.activate(ignoringOtherApps: true)
+        makeKeyAndOrderFront(nil)
+        super.mouseDown(with: event)
+    }
+}
+
+@MainActor
+final class PopupWindow: NSObject, WKNavigationDelegate, NSWindowDelegate {
     private let baseURL: URL
     private let popupURL: URL
     private let panel: NSPanel
@@ -15,9 +27,9 @@ final class PopupWindow: NSObject, WKNavigationDelegate {
         components?.queryItems = [URLQueryItem(name: "mode", value: "popup")]
         self.popupURL = components?.url ?? baseURL
 
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 620),
-            styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
+        let panel = FocusablePopupPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 640),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered,
             defer: false
         )
@@ -26,6 +38,7 @@ final class PopupWindow: NSObject, WKNavigationDelegate {
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = false
         panel.minSize = NSSize(width: 380, height: 480)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
@@ -37,6 +50,7 @@ final class PopupWindow: NSObject, WKNavigationDelegate {
         self.webView = webView
         super.init()
 
+        panel.delegate = self
         webView.navigationDelegate = self
         panel.contentView = webView
         panel.center()
@@ -55,10 +69,14 @@ final class PopupWindow: NSObject, WKNavigationDelegate {
         if !panel.isVisible {
             loadPopup()
         }
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        if activateApp {
-            NSApp.activate(ignoringOtherApps: true)
-        }
+        panel.makeFirstResponder(webView)
+        _ = activateApp
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        panel.makeFirstResponder(webView)
     }
 
     func loadPopup() {
