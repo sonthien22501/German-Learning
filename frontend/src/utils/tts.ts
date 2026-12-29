@@ -1,13 +1,32 @@
 import { getTtsUrl } from "../api/client";
 
+export type TtsLang = "de" | "vi";
+
 export interface TtsPlaybackCallbacks {
   onEnd?: () => void;
   onError?: (message: string) => void;
 }
 
+let activeAudioEl: HTMLAudioElement | null = null;
+let playbackToken = 0;
+
+function stopActiveAudio(): void {
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.onended = null;
+      activeAudioEl.onerror = null;
+      activeAudioEl.pause();
+    } catch {
+      // ignore pause error in tests/headless
+    }
+    activeAudioEl = null;
+  }
+}
+
 function speakWithBrowserFallback(
   text: string,
   rate: number,
+  lang: TtsLang,
   callbacks?: TtsPlaybackCallbacks,
 ): void {
   const synth =
@@ -17,9 +36,12 @@ function speakWithBrowserFallback(
       ? globalThis.SpeechSynthesisUtterance
       : undefined;
 
+  const langLabel = lang === "vi" ? "Vietnamese" : "German";
+  const bcp47 = lang === "vi" ? "vi-VN" : "de-DE";
+
   if (!synth || typeof synth.speak !== "function" || !UtteranceCtor) {
     callbacks?.onError?.(
-      "German audio is unavailable because the backend and browser speech synthesis are offline.",
+      `${langLabel} audio is unavailable because the backend and browser speech synthesis are offline.`,
     );
     callbacks?.onEnd?.();
     return;
@@ -27,21 +49,23 @@ function speakWithBrowserFallback(
 
   try {
     const utterance = new UtteranceCtor(text);
-    utterance.lang = "de-DE";
+    utterance.lang = bcp47;
     utterance.rate = Math.min(2.0, Math.max(0.5, rate));
     const voices =
       typeof synth.getVoices === "function" ? synth.getVoices() : [];
-    const germanVoice = voices.find((v) =>
-      v.lang.toLowerCase().startsWith("de"),
+    const matchedVoice = voices.find((v) =>
+      v.lang.toLowerCase().startsWith(lang),
     );
-    if (germanVoice) {
-      utterance.voice = germanVoice;
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
     }
     utterance.onend = () => {
       callbacks?.onEnd?.();
     };
     utterance.onerror = () => {
-      callbacks?.onError?.("Browser speech synthesis failed for German audio.");
+      callbacks?.onError?.(
+        `Browser speech synthesis failed for ${langLabel} audio.`,
+      );
       callbacks?.onEnd?.();
     };
     if (typeof synth.cancel === "function") {
@@ -49,14 +73,17 @@ function speakWithBrowserFallback(
     }
     synth.speak(utterance);
   } catch {
-    callbacks?.onError?.("Browser speech synthesis failed for German audio.");
+    callbacks?.onError?.(
+      `Browser speech synthesis failed for ${langLabel} audio.`,
+    );
     callbacks?.onEnd?.();
   }
 }
 
-export function playGermanTts(
+export function playTtsAudio(
   text: string,
   rate = 1.0,
+  lang: TtsLang = "de",
   callbacks?: TtsPlaybackCallbacks,
 ): void {
   const trimmed = text.trim();
@@ -65,26 +92,32 @@ export function playGermanTts(
     return;
   }
 
+  const token = ++playbackToken;
+  stopActiveAudio();
+
   if (typeof globalThis.Audio === "undefined") {
-    speakWithBrowserFallback(trimmed, rate, callbacks);
+    speakWithBrowserFallback(trimmed, rate, lang, callbacks);
     return;
   }
 
   let fallbackTriggered = false;
   const triggerFallback = () => {
-    if (fallbackTriggered) return;
+    if (fallbackTriggered || token !== playbackToken) return;
     fallbackTriggered = true;
-    speakWithBrowserFallback(trimmed, rate, callbacks);
+    speakWithBrowserFallback(trimmed, rate, lang, callbacks);
   };
 
   try {
-    const audio = new globalThis.Audio(getTtsUrl(trimmed, rate));
+    const audio = new globalThis.Audio(getTtsUrl(trimmed, rate, lang));
+    activeAudioEl = audio;
     audio.onended = () => {
-      if (!fallbackTriggered) {
+      if (activeAudioEl === audio) activeAudioEl = null;
+      if (!fallbackTriggered && token === playbackToken) {
         callbacks?.onEnd?.();
       }
     };
     audio.onerror = () => {
+      if (activeAudioEl === audio) activeAudioEl = null;
       triggerFallback();
     };
     const playPromise = audio.play();
@@ -96,4 +129,39 @@ export function playGermanTts(
   } catch {
     triggerFallback();
   }
+}
+
+export function playGermanTts(
+  text: string,
+  rate = 1.0,
+  callbacks?: TtsPlaybackCallbacks,
+): void {
+  playTtsAudio(text, rate, "de", callbacks);
+}
+
+/**
+ * Plays German pronunciation first (Anna), then immediately speaks the
+ * Vietnamese meaning (Linh) right after German finishes. Cancels cleanly if
+ * another rep or audio click starts before the Vietnamese clip begins.
+ */
+export function playGermanThenVietnameseTts(
+  germanText: string,
+  vietnameseText?: string | null,
+  rate = 1.0,
+): void {
+  const de = germanText.trim();
+  const vi = (vietnameseText ?? "").trim();
+  if (!de) return;
+  if (!vi) {
+    playTtsAudio(de, rate, "de");
+    return;
+  }
+
+  const seqToken = playbackToken + 1;
+  playTtsAudio(de, rate, "de", {
+    onEnd: () => {
+      if (playbackToken !== seqToken) return;
+      playTtsAudio(vi, rate, "vi");
+    },
+  });
 }

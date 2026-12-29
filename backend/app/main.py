@@ -656,9 +656,10 @@ async def api_speaking_evaluate(request: Request) -> dict[str, Any]:
 def api_tts(
     text: str = Query(default=""),
     rate: float = Query(default=1.0),
+    lang: str = Query(default="de"),
 ) -> Response:
     try:
-        wav_bytes = synthesize_german_tts(text, rate=rate)
+        wav_bytes = synthesize_german_tts(text, rate=rate, lang=lang)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:

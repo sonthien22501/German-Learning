@@ -27,7 +27,7 @@ import {
 } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
 import { UmlautBar } from "../components/UmlautBar";
-import { playGermanTts } from "../utils/tts";
+import { playGermanThenVietnameseTts, playGermanTts } from "../utils/tts";
 import type {
   AnnotatedToken,
   CurriculumResponse,
@@ -589,16 +589,16 @@ export function LearnStudio({
     void updatePrefs({ write_rep_target: next }).catch(() => undefined);
   }
 
-  function handleLogTeachRep(expected: string) {
+  function handleLogTeachRep(expected: string, vi?: string) {
     setTeachRepCount((c) => c + 1);
-    playTts(expected, 1.0);
+    playGermanThenVietnameseTts(expected, vi ?? activeTeachWord?.vi, 1.0);
     setTeachTyped("");
     requestAnimationFrame(() => teachInputRef.current?.focus());
   }
 
-  function handleLogRememberRep(expected: string) {
+  function handleLogRememberRep(expected: string, vi?: string) {
     setRememberRepCount((c) => c + 1);
-    playTts(expected, 1.0);
+    playGermanThenVietnameseTts(expected, vi ?? activeRecallWord?.vi, 1.0);
     setRememberPostTyped("");
     requestAnimationFrame(() => rememberPostInputRef.current?.focus());
   }
@@ -651,7 +651,7 @@ export function LearnStudio({
         text: `Typed from memory: ${expected}!`,
       });
       setRevealed(true);
-      playTts(expected, 1.0);
+      playGermanThenVietnameseTts(expected, activeRecallWord.vi, 1.0);
       return;
     }
     if (status === "missing_article") {

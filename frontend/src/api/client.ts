@@ -309,8 +309,15 @@ export function evaluateSpeaking(
   });
 }
 
-export function getTtsUrl(text: string, rate = 1.0): string {
+export function getTtsUrl(
+  text: string,
+  rate = 1.0,
+  lang: "de" | "vi" = "de",
+): string {
   const params = new URLSearchParams({ text, rate: String(rate) });
+  if (lang !== "de") {
+    params.set("lang", lang);
+  }
   return `${API_BASE}/tts?${params.toString()}`;
 }
 

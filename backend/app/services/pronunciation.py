@@ -309,13 +309,20 @@ def evaluate_pronunciation(
     }
 
 
-@functools.lru_cache(maxsize=64)
-def _synthesize_cached(text: str, wpm: int) -> bytes:
+_LANG_VOICE_MAP: dict[str, str] = {
+    "de": "Anna",
+    "vi": "Linh",
+}
+
+
+@functools.lru_cache(maxsize=128)
+def _synthesize_cached(text: str, wpm: int, lang: str = "de") -> bytes:
     if shutil.which("say") is None:
         raise RuntimeError("macOS 'say' binary is unavailable on this host")
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("'ffmpeg' binary is unavailable on this host")
 
+    voice = _LANG_VOICE_MAP.get(lang, "Anna")
     with tempfile.TemporaryDirectory(prefix="dc_tts_") as tmpdir:
         aiff_path = str(Path(tmpdir) / "speech.aiff")
         wav_path = str(Path(tmpdir) / "speech.wav")
@@ -324,7 +331,7 @@ def _synthesize_cached(text: str, wpm: int) -> bytes:
             # Safe list-arg invocation; '--' prevents flag injection from text
             try:
                 subprocess.run(
-                    ["say", "-v", "Anna", "-r", str(wpm), "-o", aiff_path, "--", text],
+                    ["say", "-v", voice, "-r", str(wpm), "-o", aiff_path, "--", text],
                     shell=False,
                     check=True,
                     timeout=15,
@@ -350,13 +357,16 @@ def _synthesize_cached(text: str, wpm: int) -> bytes:
             raise RuntimeError(f"TTS synthesis unavailable: {exc}") from exc
 
 
-def synthesize_german_tts(text: str, rate: float = 1.0) -> bytes:
+def synthesize_german_tts(text: str, rate: float = 1.0, lang: str = "de") -> bytes:
     cleaned = (text or "").strip()
     if not cleaned:
         raise ValueError("TTS text must not be empty")
     if len(cleaned) > MAX_TTS_CHARS:
         raise ValueError(f"TTS text exceeds {MAX_TTS_CHARS} characters")
 
+    norm_lang = (lang or "de").strip().lower()
+    if norm_lang not in _LANG_VOICE_MAP:
+        norm_lang = "de"
     clamped_rate = max(0.5, min(2.0, float(rate)))
     wpm = int(round(175 * clamped_rate))
-    return _synthesize_cached(cleaned, wpm)
+    return _synthesize_cached(cleaned, wpm, norm_lang)

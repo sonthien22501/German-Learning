@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { playGermanTts } from "./tts";
+import { playGermanThenVietnameseTts, playGermanTts } from "./tts";
 
 describe("playGermanTts", () => {
   const originalAudio = globalThis.Audio;
@@ -128,5 +128,35 @@ describe("playGermanTts", () => {
       expect(onError).toHaveBeenCalledTimes(1);
     });
     expect(onEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("plays German audio first and then Vietnamese translation via lang=vi", async () => {
+    const urls: string[] = [];
+
+    globalThis.Audio = class MockAudio {
+      src: string;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.src = url;
+        urls.push(url);
+      }
+      pause() {}
+      play() {
+        queueMicrotask(() => this.onended?.());
+        return Promise.resolve();
+      }
+    } as unknown as typeof Audio;
+
+    playGermanThenVietnameseTts("der Abend", "buổi tối", 1.0);
+
+    await vi.waitFor(() => {
+      expect(urls).toHaveLength(2);
+    });
+    expect(urls[0]).toContain("/api/tts?");
+    expect(urls[0]).toContain("text=der+Abend");
+    expect(urls[0]).not.toContain("lang=vi");
+    expect(urls[1]).toContain("lang=vi");
+    expect(decodeURIComponent(urls[1])).toContain("buổi+tối");
   });
 });
