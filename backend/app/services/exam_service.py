@@ -85,9 +85,16 @@ def start_exam(conn: sqlite3.Connection, stage: str, mode: str) -> dict[str, Any
     rng = random.Random()
 
     stage_templates = list(
-        conn.execute("SELECT * FROM exercise_templates WHERE stage_code = ?", (stage,)).fetchall()
+        conn.execute(
+            "SELECT * FROM exercise_templates WHERE stage_code = ? AND prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'",
+            (stage,),
+        ).fetchall()
     )
-    all_templates = list(conn.execute("SELECT * FROM exercise_templates").fetchall())
+    all_templates = list(
+        conn.execute(
+            "SELECT * FROM exercise_templates WHERE prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'"
+        ).fetchall()
+    )
 
     selected: list[dict[str, Any]] = []
     seen_hashes: set[str] = set()

@@ -279,6 +279,13 @@ export interface SnoozeResponse {
   required_words: number;
 }
 
+export interface HabitCompleteResponse {
+  updated_count: number;
+  words_completed_since_snooze: number;
+  required_snooze_words: number;
+  source: string;
+}
+
 export interface WeakConcept {
   concept_id: string;
   stage_code: string;

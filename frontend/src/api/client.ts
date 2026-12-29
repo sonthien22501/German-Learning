@@ -12,6 +12,7 @@ import type {
   ExerciseSubmitRequest,
   ExerciseSubmitResponse,
   ExerciseType,
+  HabitCompleteResponse,
   HealthResponse,
   ImmersionDigestResponse,
   ImmersionPromoteRequest,
@@ -324,6 +325,22 @@ export function requestSnooze(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ minutes, words_completed: wordsCompleted }),
+  });
+}
+
+export function completeHabitQuiz(payload: {
+  vocab_ids: string[];
+  correct_count: number;
+  source?: string;
+}): Promise<HabitCompleteResponse> {
+  return requestJson<HabitCompleteResponse>("/habit/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      vocab_ids: payload.vocab_ids,
+      correct_count: payload.correct_count,
+      source: payload.source ?? "popup",
+    }),
   });
 }
 

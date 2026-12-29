@@ -318,6 +318,12 @@ def init_db(db_path: str | Path) -> None:
 
 def seed_database(conn: sqlite3.Connection) -> None:
     conn.execute(
+        "DELETE FROM exercise_templates WHERE id LIKE 'tb_%' AND (prompt_en LIKE '%[DE]%' OR prompt_vi LIKE '%[DE]%' OR concept_id LIKE 'tb_%')"
+    )
+    conn.execute(
+        "DELETE FROM grammar_concepts WHERE id LIKE 'tb_%' AND (explanation_en = explanation_vi OR length(trim(explanation_en)) < 25 OR title_de LIKE '%ÜBUNGEN%' OR title_de LIKE '%0))%')"
+    )
+    conn.execute(
         "DELETE FROM user_vocab_mastery WHERE vocab_id IN (SELECT id FROM vocab_items WHERE id LIKE 'tb_v_%' AND (en LIKE '[DE]%' OR vi LIKE '[DE]%'))"
     )
     conn.execute(

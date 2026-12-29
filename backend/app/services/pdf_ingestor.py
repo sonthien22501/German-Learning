@@ -715,7 +715,9 @@ def _persist_page_items(
         for idx, ex in enumerate(parsed.get("exercises", []), start=1):
             prompt_de = str(ex.get("prompt_de") or "").strip()
             expected_answer = str(ex.get("expected_answer") or "").strip()
-            if not prompt_de or not expected_answer:
+            prompt_en = str(ex.get("prompt_en") or prompt_de).strip()
+            prompt_vi = str(ex.get("prompt_vi") or prompt_de).strip()
+            if not prompt_de or not expected_answer or "[DE]" in prompt_en or "[DE]" in prompt_vi:
                 continue
             eid = f"tb_{book_id}_p{page_number:04d}_e{idx}"
             v_lemma = str(ex.get("_vocab_lemma") or "").lower()
@@ -748,8 +750,8 @@ def _persist_page_items(
                     linked_vid,
                     str(ex.get("exercise_type") or "grammar_cloze").strip(),
                     prompt_de,
-                    str(ex.get("prompt_en") or prompt_de).strip(),
-                    str(ex.get("prompt_vi") or prompt_de).strip(),
+                    prompt_en,
+                    prompt_vi,
                     expected_answer,
                     str(ex.get("expected_hint") or "").strip(),
                     json.dumps([str(o) for o in options], ensure_ascii=False),

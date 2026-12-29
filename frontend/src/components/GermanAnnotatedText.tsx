@@ -245,7 +245,22 @@ export function GermanAnnotatedText({
 
           if (token.is_noun && token.article) {
             const showPrefix = token.omitted_article || showAllArticles;
-            const genderClass = getGenderClass(token.article);
+            const barePlural = (token.plural ?? "")
+              .replace(/^(die|der|das)\s+/i, "")
+              .trim()
+              .toLowerCase();
+            const isPluralForm =
+              Boolean(barePlural) &&
+              Boolean(token.lemma) &&
+              token.text.toLowerCase() !== token.lemma!.toLowerCase() &&
+              (token.text.toLowerCase() === barePlural ||
+                token.text.toLowerCase() === `${barePlural}n`);
+            const displayArticle = isPluralForm ? "die" : token.article;
+            const badgeText =
+              isPluralForm && token.article !== "die"
+                ? `die · Pl. (${token.article})`
+                : displayArticle;
+            const genderClass = getGenderClass(displayArticle);
 
             return (
               <span key={`${token.text}-${idx}`} className={spacingClass}>
@@ -254,11 +269,11 @@ export function GermanAnnotatedText({
                   type="button"
                   onClick={() => setActiveIndex(isOpen ? null : idx)}
                   aria-expanded={isOpen}
-                  aria-label={`${token.article} ${token.text}${token.en ? `, ${token.en}` : ""}`}
+                  aria-label={`${displayArticle} ${token.text}${token.en ? `, ${token.en}` : ""}`}
                 >
                   {showPrefix && (
                     <span className="text-type-sm font-semibold">
-                      [{token.article}]
+                      [{badgeText}]
                     </span>
                   )}
                   <span>{token.text}</span>

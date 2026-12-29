@@ -502,7 +502,10 @@ def _pick_static_template(
     excluded_hashes: set[str],
     concept_id: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    query = "SELECT * FROM exercise_templates WHERE stage_code = ?"
+    query = (
+        "SELECT * FROM exercise_templates "
+        "WHERE stage_code = ? AND prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'"
+    )
     params: list[Any] = [stage]
     if concept_id:
         query += " AND concept_id = ?"

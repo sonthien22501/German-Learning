@@ -599,3 +599,131 @@ def test_lookup_word_falls_back_to_wiktionary_and_mymemory_without_ai(
     assert any("de.wiktionary.org" in u for u in called_urls)
     assert any("api.mymemory.translated.net" in u for u in called_urls)
     assert len(called_urls) == 2
+
+
+def test_de_placeholder_templates_purged_and_never_selected(tmp_path: Path) -> None:
+    from app.services.pdf_ingestor import _persist_page_items
+
+    db_path = tmp_path / "de_placeholder.db"
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        seed_database(conn)
+
+        # Insert untranslated textbook placeholder templates (both EN and VI variants)
+        conn.execute(
+            """
+            INSERT INTO exercise_templates (
+                id, stage_code, concept_id, vocab_id, exercise_type,
+                prompt_de, prompt_en, prompt_vi, expected_answer, expected_hint, options_json
+            )
+            VALUES (?, ?, ?, NULL, 'article_gender', ?, ?, ?, 'die', 'die Verben', '["der","die","das"]')
+            """,
+            (
+                "tb_test_de_en",
+                "A1.1",
+                "a11_articles",
+                "___ Verben",
+                "Choose the article for 'Verben' ([DE] Verben)",
+                "Chọn mạo từ cho 'Verben' (động từ)",
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO exercise_templates (
+                id, stage_code, concept_id, vocab_id, exercise_type,
+                prompt_de, prompt_en, prompt_vi, expected_answer, expected_hint, options_json
+            )
+            VALUES (?, ?, ?, NULL, 'article_gender', ?, ?, ?, 'die', 'die Endungen', '["der","die","das"]')
+            """,
+            (
+                "tb_test_de_vi",
+                "A1.1",
+                "a11_articles",
+                "___ Endungen",
+                "Choose the article for 'Endungen' (endings)",
+                "Chọn mạo từ cho 'Endungen' ([DE] Endungen)",
+            ),
+        )
+        # Also remove all non-placeholder templates so selectors would be forced to pick [DE] if unguarded
+        conn.execute("DELETE FROM exercise_templates WHERE id NOT LIKE 'tb_test_de_%'")
+        conn.commit()
+
+        # 1. Exercise engine must NEVER pick [DE] templates
+        ex = get_next_exercise(conn, stage="A1.1", mode="practice", types=["article_gender"])
+        assert "[DE]" not in ex["prompt_en"]
+        assert "[DE]" not in ex["prompt_vi"]
+
+        # 2. Exam service must NEVER pick [DE] templates
+        exam = start_exam(conn, stage="A1.1", mode="mock_exam")
+        for q in exam["questions"]:
+            assert "[DE]" not in q["prompt_en"]
+            assert "[DE]" not in q["prompt_vi"]
+
+        # 3. seed_database must purge tb_% [DE] templates
+        seed_database(conn)
+        remaining = conn.execute(
+            "SELECT id FROM exercise_templates WHERE id LIKE 'tb_test_de_%'"
+        ).fetchall()
+        assert remaining == []
+
+        # 4. pdf_ingestor._persist_page_items must NOT insert [DE] exercise templates
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO textbook_sources (
+                id, filename, file_path, file_sha256,
+                default_stage_code, book_kind, total_pages, registered_at, updated_at
+            )
+            VALUES ('tbtest', 'tbtest.pdf', '/tmp/tbtest.pdf', '', 'A1.1', 'coursebook', 1, datetime('now'), datetime('now'))
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO textbook_pages (book_id, page_number, status) VALUES ('tbtest', 1, 'pending')"
+        )
+        _, _, ex_count = _persist_page_items(
+            conn,
+            book_id="tbtest",
+            page_number=1,
+            stage_code="A1.1",
+            parsed={
+                "concepts": [],
+                "vocab": [
+                    {
+                        "lemma": "Verben",
+                        "article": "die",
+                        "en": "[DE] Verben",
+                        "vi": "[DE] Verben",
+                        "example_de": "Die Verben.",
+                    }
+                ],
+                "exercises": [
+                    {
+                        "exercise_type": "article_gender",
+                        "prompt_de": "___ Verben",
+                        "prompt_en": "Choose the article for 'Verben' ([DE] Verben)",
+                        "prompt_vi": "Chọn mạo từ cho 'Verben' ([DE] Verben)",
+                        "expected_answer": "die",
+                        "expected_hint": "die Verben",
+                        "options": ["der", "die", "das"],
+                        "_vocab_lemma": "Verben",
+                        "_vocab_article": "die",
+                    },
+                    {
+                        "exercise_type": "article_gender",
+                        "prompt_de": "___ Tisch",
+                        "prompt_en": "Choose the article for 'Tisch' (table)",
+                        "prompt_vi": "Chọn mạo từ cho 'Tisch' (cái bàn)",
+                        "expected_answer": "der",
+                        "expected_hint": "der Tisch",
+                        "options": ["der", "die", "das"],
+                        "_vocab_lemma": "Tisch",
+                        "_vocab_article": "der",
+                    },
+                ],
+            },
+            now="2026-12-29T12:00:00+00:00",
+        )
+        assert ex_count == 1
+        bad_rows = conn.execute(
+            "SELECT id FROM exercise_templates WHERE id LIKE 'tb_tbtest_%' AND (prompt_en LIKE '%[DE]%' OR prompt_vi LIKE '%[DE]%')"
+        ).fetchall()
+        assert bad_rows == []

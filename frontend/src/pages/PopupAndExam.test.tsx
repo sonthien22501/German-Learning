@@ -5,6 +5,7 @@ import { ExamCenter } from "./ExamCenter";
 import { Roadmap } from "./Roadmap";
 import * as client from "../api/client";
 import type {
+  CurriculumResponse,
   ExamStartResponse,
   ExamSubmitResponse,
   ExerciseResponse,
@@ -25,8 +26,77 @@ vi.mock("../api/client", async () => {
     submitExam: vi.fn(),
     getStages: vi.fn(),
     getCurriculum: vi.fn(),
+    recordWordEncounter: vi.fn(),
+    completeHabitQuiz: vi.fn(),
   };
 });
+
+const SAMPLE_CURRICULUM: CurriculumResponse = {
+  stage: {
+    code: "A1.1",
+    title_de: "Erste Schritte",
+    title_en: "First Steps",
+    title_vi: "Bước đầu tiên",
+    order_index: 1,
+    unlocked: true,
+    mastered: false,
+  },
+  concepts: [],
+  vocab: [
+    {
+      id: "v_tuer",
+      stage_code: "A1.1",
+      lemma: "Tür",
+      article: "die",
+      plural: "die Türen",
+      pos: "noun",
+      en: "door",
+      vi: "cửa",
+      example_de: "Die Tür ist offen.",
+      example_en: "The door is open.",
+      example_vi: "Cửa đang mở.",
+    },
+    {
+      id: "v_tisch",
+      stage_code: "A1.1",
+      lemma: "Tisch",
+      article: "der",
+      plural: "die Tische",
+      pos: "noun",
+      en: "table",
+      vi: "cái bàn",
+      example_de: "Der Tisch ist groß.",
+      example_en: "The table is big.",
+      example_vi: "Cái bàn lớn.",
+    },
+    {
+      id: "v_buch",
+      stage_code: "A1.1",
+      lemma: "Buch",
+      article: "das",
+      plural: "die Bücher",
+      pos: "noun",
+      en: "book",
+      vi: "quyển sách",
+      example_de: "Das Buch ist neu.",
+      example_en: "The book is new.",
+      example_vi: "Quyển sách mới.",
+    },
+    {
+      id: "v_kaffee",
+      stage_code: "A1.1",
+      lemma: "Kaffee",
+      article: "der",
+      plural: "die Kaffees",
+      pos: "noun",
+      en: "coffee",
+      vi: "cà phê",
+      example_de: "Der Kaffee ist heiß.",
+      example_en: "The coffee is hot.",
+      example_vi: "Cà phê nóng.",
+    },
+  ],
+};
 
 const SAMPLE_EXERCISE = (id: string): ExerciseResponse => ({
   exercise_id: id,
@@ -111,10 +181,25 @@ const STAGES_LIST: StageSummary[] = [
 describe("PopupMode, ExamCenter, and Roadmap", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.removeItem("dc_write_rep_target");
     vi.mocked(client.getNextExercise).mockReset();
     vi.mocked(client.submitExercise).mockReset();
     vi.mocked(client.getTicker).mockReset();
     vi.mocked(client.requestSnooze).mockReset();
+    vi.mocked(client.getCurriculum).mockReset();
+    vi.mocked(client.getCurriculum).mockResolvedValue(SAMPLE_CURRICULUM);
+    vi.mocked(client.recordWordEncounter).mockReset();
+    vi.mocked(client.recordWordEncounter).mockResolvedValue({
+      recorded_count: 1,
+      word_keys: [],
+    });
+    vi.mocked(client.completeHabitQuiz).mockReset();
+    vi.mocked(client.completeHabitQuiz).mockResolvedValue({
+      updated_count: 1,
+      words_completed_since_snooze: 1,
+      required_snooze_words: 3,
+      source: "popup",
+    });
   });
 
   it("keeps Snooze 30m disabled until 3 exercises are completed, then calls requestSnooze(30, 3)", async () => {
@@ -131,6 +216,8 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
     });
 
     render(<PopupMode activeStage="A1.1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Quick check" }));
 
     const snoozeBtn = await screen.findByRole("button", {
       name: /Snooze 30m/i,
@@ -381,6 +468,8 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
 
     render(<PopupMode activeStage="A1.1" />);
 
+    fireEvent.click(await screen.findByRole("button", { name: "Quick check" }));
+
     await screen.findByRole("button", { name: "der" });
     // Articles must be hidden before answering
     expect(screen.queryByText("[die]")).not.toBeInTheDocument();
@@ -418,6 +507,7 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
     });
 
     render(<PopupMode activeStage="A1.1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Quick check" }));
     for (let i = 0; i < 3; i++) {
       await screen.findByRole("button", { name: "die" });
       fireEvent.click(screen.getByRole("button", { name: "die" }));
@@ -542,6 +632,10 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
       expect(getStatsSpy).toHaveBeenCalled();
     });
     await waitFor(() => {
+      expect(client.getCurriculum).toHaveBeenCalledWith("B1.1");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Quick check" }));
+    await waitFor(() => {
       expect(client.getNextExercise).toHaveBeenCalledWith(
         "B1.1",
         "practice",
@@ -560,12 +654,17 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
       weak_concepts: [],
     });
     vi.mocked(client.getTicker).mockResolvedValue(TICKER_ITEM);
+    vi.mocked(client.getCurriculum).mockResolvedValue(SAMPLE_CURRICULUM);
     vi.mocked(client.getNextExercise).mockResolvedValue(
       SAMPLE_EXERCISE("ex_pop2"),
     );
 
     window.history.pushState({}, "", "/?mode=popup&stage=A2.2");
     render(<App />);
+    await waitFor(() => {
+      expect(client.getCurriculum).toHaveBeenCalledWith("A2.2");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Quick check" }));
     await waitFor(() => {
       expect(client.getNextExercise).toHaveBeenCalledWith(
         "A2.2",
@@ -576,5 +675,177 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
 
     window.history.pushState({}, "", `/${origLocation}`);
     getStatsSpy.mockRestore();
+  });
+
+  it("PopupMode defaults to Learn 3 words (1. Teach -> 2. Remember -> 3. Exercise), records encounters, enforces writing, calls completeHabitQuiz, and unlocks Snooze 30m", async () => {
+    vi.mocked(client.getTicker).mockResolvedValueOnce(TICKER_ITEM);
+    vi.mocked(client.getCurriculum).mockResolvedValueOnce(SAMPLE_CURRICULUM);
+    vi.mocked(client.completeHabitQuiz)
+      .mockResolvedValueOnce({
+        updated_count: 1,
+        words_completed_since_snooze: 1,
+        required_snooze_words: 3,
+        source: "popup",
+      })
+      .mockResolvedValueOnce({
+        updated_count: 1,
+        words_completed_since_snooze: 2,
+        required_snooze_words: 3,
+        source: "popup",
+      })
+      .mockResolvedValueOnce({
+        updated_count: 1,
+        words_completed_since_snooze: 3,
+        required_snooze_words: 3,
+        source: "popup",
+      });
+    vi.mocked(client.getNextExercise).mockResolvedValueOnce(
+      SAMPLE_EXERCISE("ex_round"),
+    );
+    vi.mocked(client.submitExercise).mockResolvedValueOnce(SUBMIT_OK);
+    vi.mocked(client.requestSnooze).mockResolvedValueOnce({
+      snoozed_until: "2026-12-29T14:30:00+00:00",
+      accepted: true,
+      required_words: 3,
+    });
+
+    render(<PopupMode activeStage="A1.1" />);
+
+    // Default tab is Learn 3 words on step 1. Teach
+    expect(
+      await screen.findByRole("button", { name: "Learn 3 words" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText("Word 1 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tür" })).toBeInTheDocument();
+    expect(client.recordWordEncounter).toHaveBeenCalledWith({
+      vocab_ids: ["v_tuer"],
+      source: "popup",
+    });
+
+    // Snooze starts disabled
+    const snoozeBtn = screen.getByRole("button", { name: /Snooze 30m/i });
+    expect(snoozeBtn).toBeDisabled();
+
+    // Teach word 1: typing exact match and pressing Enter advances to Word 2 of 3
+    const teachInput1 = screen.getByLabelText(/Type it/i);
+    fireEvent.change(teachInput1, { target: { value: "die Tür" } });
+    fireEvent.keyDown(teachInput1, { key: "Enter" });
+    expect(await screen.findByText("Word 2 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Tisch")).toBeInTheDocument();
+
+    // Teach word 2 -> Next word -> Word 3 of 3
+    fireEvent.click(screen.getByRole("button", { name: "Next word" }));
+    expect(await screen.findByText("Word 3 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Buch")).toBeInTheDocument();
+
+    // Start memory check -> Step 2. Remember
+    fireEvent.click(screen.getByRole("button", { name: "Start memory check" }));
+    expect(
+      await screen.findByText("0 of 3 remembered · 3 left"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Noun: include der/die/das")).toBeInTheDocument();
+    // German word is hidden until checked/revealed
+    expect(screen.queryByText("Die Tür ist offen.")).not.toBeInTheDocument();
+
+    // Reveal word 1 -> must write it down once to unlock "I remember it"
+    fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
+    const rememberBtn = await screen.findByRole("button", {
+      name: "I remember it",
+    });
+    expect(rememberBtn).toBeDisabled();
+    const postInput = screen.getByLabelText(/Write it down once/i);
+    fireEvent.change(postInput, { target: { value: "die Tür" } });
+    await waitFor(() => expect(rememberBtn).toBeEnabled());
+
+    // Ask again re-queues word 1 at the end
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(await screen.findByText("table")).toBeInTheDocument();
+
+    // Word 2 (der Tisch): type from memory and press Enter -> unlocks I remember it
+    const memInput2 = screen.getByLabelText(/Type the German word/i);
+    fireEvent.change(memInput2, { target: { value: "der Tisch" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    const remBtn2 = await screen.findByRole("button", {
+      name: "I remember it",
+    });
+    expect(remBtn2).toBeEnabled();
+    fireEvent.click(remBtn2);
+
+    await waitFor(() => {
+      expect(client.completeHabitQuiz).toHaveBeenCalledWith({
+        vocab_ids: ["v_tisch"],
+        correct_count: 1,
+        source: "popup",
+      });
+    });
+
+    // Word 3 (das Buch): exact check + confirm
+    expect(await screen.findByText("book")).toBeInTheDocument();
+    const memInput3 = screen.getByLabelText(/Type the German word/i);
+    fireEvent.change(memInput3, { target: { value: "das Buch" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "I remember it" }),
+    );
+
+    // Re-queued word 1 (die Tür): exact check + confirm
+    expect(await screen.findByText("door")).toBeInTheDocument();
+    const memInput1 = screen.getByLabelText(/Type the German word/i);
+    fireEvent.change(memInput1, { target: { value: "die Tür" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "I remember it" }),
+    );
+
+    // Step 3. Exercise fetches scoped to the 3 learned word IDs
+    await waitFor(() => {
+      expect(client.getNextExercise).toHaveBeenCalledWith(
+        "A1.1",
+        "practice",
+        ["article_gender", "grammar_cloze", "trilingual_translate"],
+        "stage",
+        ["v_tuer", "v_tisch", "v_buch"],
+      );
+    });
+    expect(
+      await screen.findByText("Choose the article for Tür (door)."),
+    ).toBeInTheDocument();
+
+    // Snooze 30m is now unlocked (3/3 completed via completeHabitQuiz)
+    await waitFor(() => expect(snoozeBtn).toBeEnabled());
+
+    // Answer the final exercise
+    fireEvent.click(screen.getByRole("button", { name: "die" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
+    expect(await screen.findByText("Tür is feminine.")).toBeInTheDocument();
+
+    fireEvent.click(snoozeBtn);
+    await waitFor(() => {
+      expect(client.requestSnooze).toHaveBeenCalledWith(30, 3);
+    });
+    expect(
+      await screen.findByText(/Snoozed for 30 minutes/i),
+    ).toBeInTheDocument();
+  });
+
+  it("PopupMode Learn 3 words honors dc_write_rep_target and advances on Next 3 words", async () => {
+    window.localStorage.setItem("dc_write_rep_target", "3");
+    vi.mocked(client.getTicker).mockResolvedValueOnce(TICKER_ITEM);
+    vi.mocked(client.getCurriculum).mockResolvedValueOnce(SAMPLE_CURRICULUM);
+
+    render(<PopupMode activeStage="A1.1" />);
+
+    expect(await screen.findByText("Word 1 of 3")).toBeInTheDocument();
+    expect(screen.getByText("0 / 3 reps")).toBeInTheDocument();
+
+    const teachInput = screen.getByLabelText(/Type it/i);
+    fireEvent.change(teachInput, { target: { value: "die Tür" } });
+    fireEvent.keyDown(teachInput, { key: "Enter" });
+    expect(await screen.findByText("1 / 3 reps")).toBeInTheDocument();
+
+    // Refresh round with Next 3 words
+    fireEvent.click(screen.getByRole("button", { name: "Next 3 words" }));
+    expect(await screen.findByText("Kaffee")).toBeInTheDocument();
+    expect(screen.getByText("Word 1 of 3")).toBeInTheDocument();
   });
 });
