@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,74 @@ _DOTENV_CANDIDATES: tuple[Path, ...] = (
     Path(__file__).resolve().parents[2] / ".env",
     Path(__file__).resolve().parents[3] / ".env",
 )
+_OPENCODE_CONFIG_PATH: Path = Path.home() / ".config" / "opencode" / "opencode.json"
+_GEMINI_QUOTA_COOLDOWN_UNTIL: float = 0.0
+_GEMINI_QUOTA_COOLDOWN_SECONDS: float = 60.0
+_PREFERRED_FALLBACK_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
+
+
+def reset_gemini_quota_cooldown() -> None:
+    """Reset the module-level Gemini 429 cooldown circuit breaker."""
+    global _GEMINI_QUOTA_COOLDOWN_UNTIL
+    _GEMINI_QUOTA_COOLDOWN_UNTIL = 0.0
+
+
+def _discover_fallback_llm(
+    dotenv_values: dict[str, str], *, allow_opencode: bool
+) -> tuple[str, str, str]:
+    base_url = (
+        os.environ.get("FALLBACK_LLM_BASE_URL", "").strip()
+        or dotenv_values.get("FALLBACK_LLM_BASE_URL", "").strip()
+    )
+    api_key = (
+        os.environ.get("FALLBACK_LLM_API_KEY", "").strip()
+        or dotenv_values.get("FALLBACK_LLM_API_KEY", "").strip()
+    )
+    model = (
+        os.environ.get("FALLBACK_LLM_MODEL", "").strip()
+        or dotenv_values.get("FALLBACK_LLM_MODEL", "").strip()
+    )
+    if base_url and api_key:
+        return (base_url.rstrip("/"), api_key, model or _PREFERRED_FALLBACK_MODEL)
+
+    if not allow_opencode or not _OPENCODE_CONFIG_PATH.is_file():
+        return ("", "", "")
+
+    try:
+        config = json.loads(_OPENCODE_CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ("", "", "")
+
+    providers = config.get("provider") if isinstance(config, dict) else None
+    if not isinstance(providers, dict):
+        return ("", "", "")
+
+    allow_river = os.environ.get("ALLOW_RIVER_FALLBACK", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ) or dotenv_values.get("ALLOW_RIVER_FALLBACK", "").strip().lower() in ("1", "true", "yes")
+    allowed_providers = ("academic", "river") if allow_river else ("academic",)
+
+    for provider_name in allowed_providers:
+        entry = providers.get(provider_name)
+        if not isinstance(entry, dict):
+            continue
+        options = entry.get("options") if isinstance(entry.get("options"), dict) else {}
+        prov_url = str(options.get("baseURL") or "").strip().rstrip("/")
+        prov_key = str(options.get("apiKey") or "").strip()
+        if not prov_url or not prov_key or prov_key.startswith("{"):
+            continue
+        models = entry.get("models") if isinstance(entry.get("models"), dict) else {}
+        if _PREFERRED_FALLBACK_MODEL in models:
+            prov_model = _PREFERRED_FALLBACK_MODEL
+        elif models:
+            prov_model = str(next(iter(models))).strip()
+        else:
+            prov_model = _PREFERRED_FALLBACK_MODEL
+        return (prov_url, prov_key, prov_model)
+
+    return ("", "", "")
 
 
 def _read_dotenv_values() -> dict[str, str]:
@@ -46,7 +115,11 @@ class GeminiClient:
         env_key = os.environ.get("GEMINI_API_KEY", "").strip()
         env_model = os.environ.get("GEMINI_MODEL", "").strip()
 
-        if (api_key is None and not env_key) or (model is None and not env_model):
+        if (
+            (api_key is None and not env_key)
+            or (model is None and not env_model)
+            or not os.environ.get("FALLBACK_LLM_BASE_URL", "").strip()
+        ):
             dotenv_values = _read_dotenv_values()
 
         if api_key is not None:
@@ -58,8 +131,17 @@ class GeminiClient:
             model or env_model or dotenv_values.get("GEMINI_MODEL", "") or "gemini-3.5-flash-lite"
         ).strip()
 
+        (
+            self._fallback_base_url,
+            self._fallback_api_key,
+            self._fallback_model,
+        ) = _discover_fallback_llm(dotenv_values, allow_opencode=api_key is None)
+
+    def _has_fallback_llm(self) -> bool:
+        return bool(self._fallback_base_url and self._fallback_api_key and self._fallback_model)
+
     def is_enabled(self) -> bool:
-        return bool(self._api_key)
+        return bool(self._api_key or self._has_fallback_llm())
 
     _FALLBACK_MODELS: tuple[str, ...] = (
         "gemini-3.1-flash-lite",
@@ -94,8 +176,10 @@ class GeminiClient:
         )
 
     def _post_generate(self, payload: dict[str, Any], timeout: float = 8.0) -> dict[str, Any]:
+        global _GEMINI_QUOTA_COOLDOWN_UNTIL
         models = self._candidate_models()
         last_exc: Exception | None = None
+        all_429 = bool(models)
         for idx, model in enumerate(models):
             is_last = idx == len(models) - 1
             try:
@@ -110,17 +194,82 @@ class GeminiClient:
             except httpx.HTTPStatusError as exc:
                 last_exc = exc
                 status = exc.response.status_code if exc.response is not None else 0
+                if status != 429:
+                    all_429 = False
                 if status in self._RETRYABLE_STATUS_CODES and not is_last:
                     continue
-                raise
+                break
             except httpx.TimeoutException as exc:
+                all_429 = False
                 last_exc = exc
                 if not is_last:
                     continue
+                break
+            except Exception:
+                all_429 = False
                 raise
+        if all_429:
+            _GEMINI_QUOTA_COOLDOWN_UNTIL = time.monotonic() + _GEMINI_QUOTA_COOLDOWN_SECONDS
         if last_exc is not None:
             raise last_exc
         raise RuntimeError("No Gemini models configured")
+
+    def _post_openai_compatible(self, prompt: str, timeout: float = 10.0) -> str | None:
+        if not self._has_fallback_llm():
+            return None
+        url = f"{self._fallback_base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self._fallback_api_key}",
+            "Content-Type": "application/json",
+        }
+        payload: dict[str, Any] = {
+            "model": self._fallback_model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+        }
+        for attempt in range(2):
+            try:
+                resp = httpx.post(url, headers=headers, json=payload, timeout=timeout)
+                resp.raise_for_status()
+                body = resp.json()
+                choices = body.get("choices") if isinstance(body, dict) else None
+                if not isinstance(choices, list) or not choices:
+                    return None
+                message = choices[0].get("message") if isinstance(choices[0], dict) else None
+                content = message.get("content") if isinstance(message, dict) else None
+                if isinstance(content, str) and content.strip():
+                    return content.strip()
+                return None
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code if exc.response is not None else 0
+                if attempt == 0 and status in (400, 422) and "response_format" in payload:
+                    payload = {k: v for k, v in payload.items() if k != "response_format"}
+                    continue
+                return None
+            except Exception:
+                return None
+        return None
+
+    def _generate_json_text(
+        self, prompt: str, *, temperature: float = 0.2, timeout: float = 10.0
+    ) -> str | None:
+        if self._api_key and time.monotonic() >= _GEMINI_QUOTA_COOLDOWN_UNTIL:
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": temperature,
+                    "responseMimeType": "application/json",
+                },
+            }
+            try:
+                body = self._post_generate(payload, timeout=timeout)
+                text = self._extract_response_text(body)
+                if text and text.strip():
+                    return text
+            except Exception:
+                pass
+        return self._post_openai_compatible(prompt, timeout=timeout)
 
     def _extract_json_object(self, text: str) -> dict[str, Any] | None:
         cleaned = text.strip()
@@ -149,13 +298,10 @@ class GeminiClient:
             "exercise_type (one of: article_gender, grammar_cloze, sentence_order, trilingual_translate, speaking_repeat), "
             "prompt_de, prompt_en, prompt_vi, expected_answer, expected_hint, options (array of strings)."
         )
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
-        }
         try:
-            body = self._post_generate(payload, timeout=10.0)
-            text = self._extract_response_text(body)
+            text = self._generate_json_text(prompt, temperature=0.7, timeout=10.0)
+            if not text:
+                return None
             parsed = self._extract_json_object(text)
             if not parsed:
                 return None
@@ -197,13 +343,10 @@ class GeminiClient:
                 "Preserve the exact integer 'i' index and 'de' string for every input item.\n"
                 f"Lines:\n{json.dumps(indexed_chunk, ensure_ascii=False)}"
             )
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-            }
             try:
-                body = self._post_generate(payload, timeout=8.0)
-                text = self._extract_response_text(body)
+                text = self._generate_json_text(prompt, temperature=0.2, timeout=8.0)
+                if not text:
+                    continue
                 parsed = self._extract_json_object(text)
                 if not parsed or not isinstance(parsed.get("translations"), list):
                     continue
@@ -272,13 +415,10 @@ class GeminiClient:
                 '"en": "<natural English>", "vi": "<natural Vietnamese>"}]}.\n'
                 f"Items:\n{json.dumps(indexed_chunk, ensure_ascii=False)}"
             )
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-            }
             try:
-                body = self._post_generate(payload, timeout=8.0)
-                text = self._extract_response_text(body)
+                text = self._generate_json_text(prompt, temperature=0.2, timeout=8.0)
+                if not text:
+                    continue
                 parsed = self._extract_json_object(text)
                 if not parsed or not isinstance(parsed.get("translations"), list):
                     continue
@@ -352,10 +492,6 @@ class GeminiClient:
             f"Word: {clean_word}\n"
             f"{context_block}"
         )
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-        }
         valid_pos = {
             "noun",
             "verb",
@@ -368,8 +504,9 @@ class GeminiClient:
             "other",
         }
         try:
-            body = self._post_generate(payload, timeout=12.0)
-            text = self._extract_response_text(body)
+            text = self._generate_json_text(prompt, temperature=0.2, timeout=12.0)
+            if not text:
+                return None
             parsed = self._extract_json_object(text)
             if not parsed:
                 return None
@@ -422,14 +559,11 @@ class GeminiClient:
             '"example_de": "...", "example_en": "...", "example_vi": "..."}]}. '
             "For non-nouns set article to empty string '' and plural to ''."
         )
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
-        }
         valid_pos = {"noun", "verb", "adjective", "adverb"}
         try:
-            body = self._post_generate(payload, timeout=20.0)
-            text = self._extract_response_text(body)
+            text = self._generate_json_text(prompt, temperature=0.7, timeout=20.0)
+            if not text:
+                return None
             parsed = self._extract_json_object(text)
             if not parsed or not isinstance(parsed.get("words"), list):
                 return None

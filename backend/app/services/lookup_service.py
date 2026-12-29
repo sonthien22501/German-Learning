@@ -5,11 +5,25 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
+
 from app.nlp.german_tagger import annotate_german_text
 from app.services.gemini_client import GeminiClient
 from app.services.subtitle_service import _OFFLINE_GLOSS_WORDS
 
 _PUNCT_EDGE_RE = re.compile(r"^[\s.,!?;:\"'()\[\]«»„“‚‘—–-]+|[\s.,!?;:\"'()\[\]«»„“‚‘—–-]+$")
+_WIKTIONARY_API_URL = "https://de.wiktionary.org/w/api.php"
+_MYMEMORY_API_URL = "https://api.mymemory.translated.net/get"
+_WIKTIONARY_HEADERS = {
+    "User-Agent": "DeutschCompanionApp/1.0 (https://localhost; contact@localhost)"
+}
+_GENUS_TO_ARTICLE = {"m": "der", "f": "die", "n": "das"}
+_WORTART_TO_POS = {
+    "substantiv": "noun",
+    "verb": "verb",
+    "adjektiv": "adjective",
+    "adverb": "adverb",
+}
 
 _ROLE_TO_POS: dict[str, str] = {
     "noun": "noun",
@@ -22,6 +36,144 @@ _ROLE_TO_POS: dict[str, str] = {
 
 def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _cache_lookup_record(conn: sqlite3.Connection, word_key: str, record: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT INTO word_lookup_cache (
+            word_key, word, lemma, pos, article, plural,
+            en, vi, note_en, note_vi, source, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(word_key) DO UPDATE SET
+            word = excluded.word,
+            lemma = excluded.lemma,
+            pos = excluded.pos,
+            article = excluded.article,
+            plural = excluded.plural,
+            en = excluded.en,
+            vi = excluded.vi,
+            note_en = excluded.note_en,
+            note_vi = excluded.note_vi,
+            source = excluded.source,
+            updated_at = excluded.updated_at
+        """,
+        (
+            word_key,
+            record["word"],
+            record["lemma"],
+            record["pos"],
+            record["article"],
+            record["plural"],
+            record["en"],
+            record["vi"],
+            record["note_en"],
+            record["note_vi"],
+            record["source"],
+            _iso_now(),
+        ),
+    )
+    conn.commit()
+
+
+def _extract_german_wikitext_section(wikitext: str) -> str:
+    match = re.search(r"(?m)^==[^\n]*\{\{Sprache\|Deutsch\}\}[^\n]*==", wikitext)
+    if not match:
+        return wikitext
+    rest = wikitext[match.end() :]
+    next_lang = re.search(r"(?m)^==[^=]", rest)
+    return rest[: next_lang.start()] if next_lang else rest
+
+
+def _parse_wiktionary_wikitext(wikitext: str, *, is_capitalized: bool = True) -> dict[str, str]:
+    section = _extract_german_wikitext_section(wikitext)
+    pos = ""
+    for m_pos in re.finditer(r"\{\{Wortart\|([^|{}]+)\|Deutsch\}\}", section):
+        mapped = _WORTART_TO_POS.get(m_pos.group(1).strip().lower())
+        if mapped == "noun" and not is_capitalized:
+            continue
+        if mapped:
+            pos = mapped
+            break
+
+    article = ""
+    plural = ""
+    if pos == "noun" and is_capitalized:
+        m_genus = re.search(r"\|\s*Genus\s*=\s*([mfn])\b", section, flags=re.IGNORECASE)
+        if not m_genus:
+            m_genus = re.search(r"\{\{([mfn])\}\}", section)
+        if m_genus:
+            article = _GENUS_TO_ARTICLE.get(m_genus.group(1).lower(), "")
+
+        m_plural = re.search(r"\|\s*Nominativ Plural\s*=\s*([^\n|{}]+)", section)
+        if m_plural:
+            raw_plural = m_plural.group(1).strip()
+            if raw_plural and raw_plural not in ("-", "—", "–", "kein Plural"):
+                plural = (
+                    raw_plural if raw_plural.lower().startswith("die ") else f"die {raw_plural}"
+                )
+
+    m_en = re.search(r"\{\{Üt?\|en\|([^|{}]+)", section)
+    m_vi = re.search(r"\{\{Üt?\|vi\|([^|{}]+)", section)
+    return {
+        "pos": pos,
+        "article": article,
+        "plural": plural,
+        "en": m_en.group(1).strip() if m_en else "",
+        "vi": m_vi.group(1).strip() if m_vi else "",
+    }
+
+
+def _lookup_wiktionary(word: str) -> dict[str, str] | None:
+    try:
+        resp = httpx.get(
+            _WIKTIONARY_API_URL,
+            params={
+                "action": "query",
+                "titles": word,
+                "prop": "revisions",
+                "rvprop": "content",
+                "format": "json",
+                "formatversion": "2",
+            },
+            headers=_WIKTIONARY_HEADERS,
+            timeout=3.5,
+        )
+        resp.raise_for_status()
+        pages = resp.json().get("query", {}).get("pages", [])
+        if not isinstance(pages, list) or not pages:
+            return None
+        revisions = pages[0].get("revisions") if isinstance(pages[0], dict) else None
+        if not isinstance(revisions, list) or not revisions or not isinstance(revisions[0], dict):
+            return None
+        content = revisions[0].get("content")
+        if not isinstance(content, str):
+            slots = revisions[0].get("slots")
+            main_slot = slots.get("main") if isinstance(slots, dict) else None
+            content = main_slot.get("content") if isinstance(main_slot, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            return None
+        return _parse_wiktionary_wikitext(content, is_capitalized=bool(word and word[0].isupper()))
+    except Exception:
+        return None
+
+
+def _lookup_mymemory(word: str, target_lang: str) -> str:
+    try:
+        resp = httpx.get(
+            _MYMEMORY_API_URL,
+            params={"q": word, "langpair": f"de|{target_lang}"},
+            timeout=3.5,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if int(data.get("responseStatus", 0)) != 200:
+            return ""
+        translated = str(data.get("responseData", {}).get("translatedText") or "").strip()
+        return translated
+    except Exception:
+        return ""
 
 
 def lookup_word(
@@ -197,44 +349,41 @@ def lookup_word(
                 "note_vi": gem_res["note_vi"],
                 "source": "gemini",
             }
-            conn.execute(
-                """
-                INSERT INTO word_lookup_cache (
-                    word_key, word, lemma, pos, article, plural,
-                    en, vi, note_en, note_vi, source, updated_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gemini', ?)
-                ON CONFLICT(word_key) DO UPDATE SET
-                    word = excluded.word,
-                    lemma = excluded.lemma,
-                    pos = excluded.pos,
-                    article = excluded.article,
-                    plural = excluded.plural,
-                    en = excluded.en,
-                    vi = excluded.vi,
-                    note_en = excluded.note_en,
-                    note_vi = excluded.note_vi,
-                    source = 'gemini',
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    word_key,
-                    record["word"],
-                    record["lemma"],
-                    record["pos"],
-                    record["article"],
-                    record["plural"],
-                    record["en"],
-                    record["vi"],
-                    record["note_en"],
-                    record["note_vi"],
-                    _iso_now(),
-                ),
-            )
-            conn.commit()
+            _cache_lookup_record(conn, word_key, record)
             return record
 
-    # Step 4: Graceful fallback
+    # Step 4: Zero-key public fallback (de.wiktionary.org + MyMemory)
+    wikt = _lookup_wiktionary(clean)
+    if wikt:
+        lemma = lemma or clean
+        pos = pos or wikt["pos"]
+        article = article or wikt["article"]
+        plural = plural or wikt["plural"]
+        en = en or wikt["en"]
+        vi = vi or wikt["vi"]
+
+    if not en:
+        en = _lookup_mymemory(clean, "en")
+    if not vi:
+        vi = _lookup_mymemory(clean, "vi")
+
+    if en or vi or article or plural:
+        record = {
+            "word": clean,
+            "lemma": lemma,
+            "pos": pos,
+            "article": article,
+            "plural": plural,
+            "en": en,
+            "vi": vi,
+            "note_en": "",
+            "note_vi": "",
+            "source": "wiktionary",
+        }
+        _cache_lookup_record(conn, word_key, record)
+        return record
+
+    # Step 5: Graceful fallback
     return {
         "word": clean,
         "lemma": lemma,

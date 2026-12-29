@@ -7,10 +7,13 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
+
 from app.nlp.german_tagger import annotate_german_text
 from app.services.gemini_client import GeminiClient
 
 VALID_ARTICLES = {"der", "die", "das", ""}
+_FREE_SUBTITLE_FALLBACK_ENABLED = True
 
 # Compact high-frequency function-word & common-verb gloss map for offline fallback.
 # shortcut: word-by-word gloss map is a rough offline fallback; rely on Gemini batch translation or YouTube tracks for idiomatic sentences.
@@ -549,7 +552,7 @@ def enrich_subtitles(
             for source_text, src_lang in missing_non_de.values()
         ]
         translated_multi = client.translate_to_trilingual_batch(batch_items) or {}
-        for h, (source_text, _src_lang) in missing_non_de.items():
+        for h, (source_text, _src_lang) in list(missing_non_de.items()):
             tr = translated_multi.get(source_text)
             if tr and tr.get("de") and tr.get("en") and tr.get("vi"):
                 de_val = tr["de"].strip()
@@ -569,7 +572,61 @@ def enrich_subtitles(
                     (h, de_val, en_val, vi_val, now),
                 )
                 resolved[h] = (de_val, en_val, vi_val, "gemini")
+                del missing_non_de[h]
                 db_dirty = True
+
+    if missing_non_de and _FREE_SUBTITLE_FALLBACK_ENABLED:
+        for h, (source_text, src_lang) in list(missing_non_de.items())[:12]:
+            lang_from = src_lang if src_lang in ("en", "vi") else "en"
+            try:
+                resp_de = httpx.get(
+                    "https://api.mymemory.translated.net/get",
+                    params={"q": source_text, "langpair": f"{lang_from}|de"},
+                    timeout=3.0,
+                )
+                data_de = resp_de.json() if resp_de.status_code == 200 else {}
+                de_val = (
+                    str(data_de.get("responseData", {}).get("translatedText") or "").strip()
+                    if int(data_de.get("responseStatus", 0)) == 200
+                    else ""
+                )
+                if not de_val or de_val.lower() == source_text.lower():
+                    continue
+                en_val = source_text if lang_from == "en" else ""
+                vi_val = source_text if lang_from == "vi" else ""
+                if not en_val:
+                    r_en = httpx.get(
+                        "https://api.mymemory.translated.net/get",
+                        params={"q": source_text, "langpair": f"{lang_from}|en"},
+                        timeout=3.0,
+                    )
+                    d_en = r_en.json() if r_en.status_code == 200 else {}
+                    en_val = str(d_en.get("responseData", {}).get("translatedText") or "").strip()
+                if not vi_val:
+                    r_vi = httpx.get(
+                        "https://api.mymemory.translated.net/get",
+                        params={"q": source_text, "langpair": f"{lang_from}|vi"},
+                        timeout=3.0,
+                    )
+                    d_vi = r_vi.json() if r_vi.status_code == 200 else {}
+                    vi_val = str(d_vi.get("responseData", {}).get("translatedText") or "").strip()
+                conn.execute(
+                    """
+                    INSERT INTO subtitle_cache (text_hash, text_de, text_en, text_vi, source, updated_at)
+                    VALUES (?, ?, ?, ?, 'mymemory', ?)
+                    ON CONFLICT(text_hash) DO UPDATE SET
+                        text_de = excluded.text_de,
+                        text_en = excluded.text_en,
+                        text_vi = excluded.text_vi,
+                        source = 'mymemory',
+                        updated_at = excluded.updated_at
+                    """,
+                    (h, de_val, en_val, vi_val, now),
+                )
+                resolved[h] = (de_val, en_val, vi_val, "mymemory")
+                db_dirty = True
+            except Exception:
+                continue
 
     if db_dirty:
         conn.commit()

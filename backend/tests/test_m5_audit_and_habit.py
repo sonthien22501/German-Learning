@@ -5,15 +5,18 @@ import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 from app.db import get_connection, init_db, seed_database
 from app.knowledge_seed import KNOWLEDGE_CATEGORIES
 from app.main import REQUIRED_SNOOZE_WORDS, app
+from app.services import gemini_client as gemini_mod
 from app.services import pronunciation
 from app.services.exam_service import start_exam
 from app.services.exercise_engine import get_next_exercise, shuffle_sentence_options
 from app.services.gemini_client import GeminiClient
+from app.services.lookup_service import lookup_word
 
 
 def _make_client(tmp_path: Path, monkeypatch, *, gemini_key: str = "") -> tuple[TestClient, Path]:
@@ -243,6 +246,10 @@ def test_lookup_preserves_case_for_essen_and_weg_without_cache_collision(
     tmp_path: Path, monkeypatch
 ) -> None:
     client, db_path = _make_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "app.services.lookup_service.httpx.get",
+        MagicMock(side_effect=httpx.ConnectError("offline in unit test")),
+    )
     with client:
         # Seed cache for lowercase "essen" first to verify uppercase "Essen" does not collide
         with get_connection(db_path) as conn:
@@ -400,3 +407,195 @@ def test_survival_seed_pack_present_and_idempotent(tmp_path: Path) -> None:
         }
         assert cats.issubset(set(KNOWLEDGE_CATEGORIES))
         assert k1 >= 46
+
+
+def test_gemini_429_circuit_breaker_falls_back_to_openai_compatible(
+    tmp_path: Path, monkeypatch
+) -> None:
+    fake_opencode = tmp_path / "opencode.json"
+    fake_opencode.write_text(
+        json.dumps(
+            {
+                "provider": {
+                    "river": {
+                        "options": {
+                            "baseURL": "https://api.river.test/v1",
+                            "apiKey": "river-test-key",
+                        },
+                        "models": {
+                            "deepseek-ai/DeepSeek-V4.1-Flash": {},
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
+    monkeypatch.setenv("ALLOW_RIVER_FALLBACK", "1")
+    monkeypatch.delenv("FALLBACK_LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("FALLBACK_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("FALLBACK_LLM_MODEL", raising=False)
+    monkeypatch.setattr(gemini_mod, "_OPENCODE_CONFIG_PATH", fake_opencode)
+    gemini_mod.reset_gemini_quota_cooldown()
+
+    gemini_calls: list[str] = []
+    fallback_calls: list[dict] = []
+
+    def fake_post(url: str, **kwargs):
+        req = httpx.Request("POST", url)
+        if "generativelanguage.googleapis.com" in url:
+            gemini_calls.append(url)
+            resp = httpx.Response(429, request=req)
+            raise httpx.HTTPStatusError("quota exceeded", request=req, response=resp)
+
+        if "api.river.test/v1/chat/completions" in url:
+            payload = kwargs.get("json", {})
+            fallback_calls.append(payload)
+            prompt = payload["messages"][0]["content"]
+            if "Explain this German word" in prompt:
+                content = json.dumps(
+                    {
+                        "lemma": "Feuertopf",
+                        "pos": "noun",
+                        "article": "der",
+                        "plural": "die Feuertöpfe",
+                        "en": "hot pot",
+                        "vi": "lẩu",
+                        "note_en": "Compound of Feuer and Topf.",
+                        "note_vi": "Từ ghép của Feuer và Topf.",
+                    }
+                )
+            else:
+                content = json.dumps(
+                    {
+                        "translations": [
+                            {
+                                "i": 0,
+                                "source": "Let's eat hot pot!",
+                                "de": "Lass uns Feuertopf essen!",
+                                "en": "Let's eat hot pot!",
+                                "vi": "Cùng ăn lẩu nào!",
+                            }
+                        ]
+                    }
+                )
+            return httpx.Response(
+                200,
+                request=req,
+                json={"choices": [{"message": {"content": content}}]},
+            )
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr("app.services.gemini_client.httpx.post", fake_post)
+    client = GeminiClient()
+    assert client.is_enabled() is True
+
+    # Call 1: tries Gemini models (all 429), trips cooldown, succeeds via Tier 2
+    word = client.lookup_word("Feuertopf")
+    assert word is not None
+    assert word["lemma"] == "Feuertopf"
+    assert word["article"] == "der"
+    assert word["plural"] == "die Feuertöpfe"
+    assert word["en"] == "hot pot"
+    assert word["vi"] == "lẩu"
+    first_gemini_count = len(gemini_calls)
+    assert first_gemini_count == 3
+    assert len(fallback_calls) == 1
+    assert fallback_calls[0]["model"] == "deepseek-ai/DeepSeek-V4.1-Flash"
+
+    # Call 2: cooldown active -> 0 new Gemini HTTP calls, jumps straight to Tier 2
+    translated = client.translate_to_trilingual_batch(
+        [{"source": "Let's eat hot pot!", "source_lang": "en"}]
+    )
+    assert len(gemini_calls) == first_gemini_count
+    assert len(fallback_calls) == 2
+    assert translated == {
+        "Let's eat hot pot!": {
+            "de": "Lass uns Feuertopf essen!",
+            "en": "Let's eat hot pot!",
+            "vi": "Cùng ăn lẩu nào!",
+        }
+    }
+
+    gemini_mod.reset_gemini_quota_cooldown()
+
+
+def test_lookup_word_falls_back_to_wiktionary_and_mymemory_without_ai(
+    tmp_path: Path, monkeypatch
+) -> None:
+    db_path = tmp_path / "wikt.db"
+    init_db(db_path)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("FALLBACK_LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("FALLBACK_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("FALLBACK_LLM_MODEL", raising=False)
+
+    wikitext = (
+        "== Feuertopf ({{Sprache|Deutsch}}) ==\n"
+        "=== {{Wortart|Substantiv|Deutsch}}, {{m}} ===\n"
+        "{{Deutsch Substantiv Übersicht\n"
+        "|Genus=m\n"
+        "|Nominativ Singular=Feuertopf\n"
+        "|Nominativ Plural=Feuertöpfe\n"
+        "}}\n"
+        "{{Ü-Tabelle|Ü-links=\n"
+        "*{{en}}: {{Ü|en|hot pot}}\n"
+        "}}\n"
+    )
+    called_urls: list[str] = []
+
+    def fake_get(url: str, **kwargs):
+        called_urls.append(url)
+        req = httpx.Request("GET", url)
+        if "de.wiktionary.org" in url:
+            assert "User-Agent" in (kwargs.get("headers") or {})
+            return httpx.Response(
+                200,
+                request=req,
+                json={
+                    "query": {
+                        "pages": [
+                            {
+                                "title": "Feuertopf",
+                                "revisions": [{"slots": {"main": {"content": wikitext}}}],
+                            }
+                        ]
+                    }
+                },
+            )
+        if "api.mymemory.translated.net" in url:
+            params = kwargs.get("params") or {}
+            assert params.get("langpair") == "de|vi"
+            return httpx.Response(
+                200,
+                request=req,
+                json={"responseStatus": 200, "responseData": {"translatedText": "lẩu"}},
+            )
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr("app.services.lookup_service.httpx.get", fake_get)
+    offline_gemini = GeminiClient(api_key="")
+    assert offline_gemini.is_enabled() is False
+
+    with get_connection(db_path) as conn:
+        result = lookup_word(conn, "Feuertopf", gemini=offline_gemini)
+        assert result["lemma"] == "Feuertopf"
+        assert result["pos"] == "noun"
+        assert result["article"] == "der"
+        assert result["plural"] == "die Feuertöpfe"
+        assert result["en"] == "hot pot"
+        assert result["vi"] == "lẩu"
+        assert result["source"] == "wiktionary"
+
+        # Second call hits SQLite cache without hitting network again
+        cached = lookup_word(conn, "Feuertopf", gemini=offline_gemini)
+        assert cached["source"] == "cache"
+        assert cached["article"] == "der"
+        assert cached["plural"] == "die Feuertöpfe"
+        assert cached["en"] == "hot pot"
+        assert cached["vi"] == "lẩu"
+
+    assert any("de.wiktionary.org" in u for u in called_urls)
+    assert any("api.mymemory.translated.net" in u for u in called_urls)
+    assert len(called_urls) == 2

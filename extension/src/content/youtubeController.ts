@@ -133,7 +133,11 @@ function parseTrackPayload(raw: string): RawCue[] {
 function toFallbackEnriched(cues: AlignedCue[]): EnrichedCue[] {
   return cues.map((cue) => ({
     ...cue,
-    translation_source: cue.text_en || cue.text_vi ? "youtube" : "none",
+    translation_source: !cue.text_de.trim()
+      ? "pending"
+      : cue.text_en || cue.text_vi
+        ? "youtube"
+        : "none",
     tokens: [],
   }));
 }

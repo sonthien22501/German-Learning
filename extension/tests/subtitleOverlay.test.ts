@@ -467,6 +467,48 @@ describe("SubtitleOverlay", () => {
     overlay.destroy();
   });
 
+  it("shows Translating to German... only when translation_source is pending, not translation_unavailable", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "",
+        text_en: "Testing Japanese food",
+        text_vi: "",
+        translation_source: "pending",
+        tokens: [],
+      }),
+    );
+    expect(root.querySelector(".dc-card")?.textContent ?? "").toContain(
+      "Translating to German...",
+    );
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "",
+        text_en: "Testing Japanese food",
+        text_vi: "",
+        translation_source: "translation_unavailable",
+        tokens: [],
+      }),
+    );
+    const unavailableText = root.querySelector(".dc-card")?.textContent ?? "";
+    expect(unavailableText).not.toContain("Translating");
+    expect(root.querySelector(".dc-line-en")?.textContent).toBe(
+      "Testing Japanese food",
+    );
+
+    overlay.destroy();
+  });
+
   it("uses explicit px font sizes with zero rem units and supports xl + A−/A+ step buttons", () => {
     const onStepFontSize = vi.fn();
     const overlay = new SubtitleOverlay(parent, {
