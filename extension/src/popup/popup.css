@@ -268,6 +268,11 @@ h1 {
   background-color: var(--surface-subtle);
 }
 
+.btn-full {
+  width: 100%;
+  justify-content: center;
+}
+
 .error-text {
   margin: 0;
   padding: 6px 8px;
@@ -305,10 +310,23 @@ h1 {
   background-color: var(--accent-hover);
 }
 
-.hint {
+.hint,
+.reader-tip {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--muted);
+  text-align: center;
+}
+
+.pass-status {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background-color: var(--ok-bg);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
   text-align: center;
 }
 

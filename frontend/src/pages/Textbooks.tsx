@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -27,6 +27,7 @@ import type {
 } from "../types";
 
 export interface TextbooksProps {
+  initialView?: "pdfs" | "resources";
   onPracticeStage: (stageCode: string) => void;
   onCurriculumUpdated?: () => void;
 }
@@ -92,10 +93,15 @@ function getStatusCellStyle(status: TextbookPageStatus): {
 }
 
 export function Textbooks({
+  initialView = "pdfs",
   onPracticeStage,
   onCurriculumUpdated,
 }: TextbooksProps) {
-  const [viewMode, setViewMode] = useState<"pdfs" | "resources">("pdfs");
+  const [viewMode, setViewMode] = useState<"pdfs" | "resources">(initialView);
+
+  useEffect(() => {
+    setViewMode(initialView);
+  }, [initialView]);
   const [summary, setSummary] = useState<TextbooksSummaryResponse | null>(null);
   const [selectedBookId, setSelectedBookId] = useState<string>("");
   const [ledger, setLedger] = useState<TextbookLedgerResponse | null>(null);
@@ -119,6 +125,8 @@ export function Textbooks({
   );
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const ledgerSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
 
   const loadSummary = useCallback(async () => {
     const [summaryData, healthData] = await Promise.all([
@@ -166,6 +174,7 @@ export function Textbooks({
       status: TextbookPageStatus | "",
       nextOffset: number,
     ) => {
+      const seq = ++ledgerSeqRef.current;
       setLedgerLoading(true);
       try {
         const data = await getTextbookLedger(bookId, {
@@ -173,9 +182,26 @@ export function Textbooks({
           offset: nextOffset,
           limit: PAGE_LIMIT,
         });
+        if (seq !== ledgerSeqRef.current) return;
+        if (nextOffset > 0 && data.pages.length === 0) {
+          const clamped =
+            data.total_matching > 0
+              ? Math.max(
+                  0,
+                  Math.floor((data.total_matching - 1) / PAGE_LIMIT) *
+                    PAGE_LIMIT,
+                )
+              : 0;
+          if (clamped !== nextOffset) {
+            setOffset(clamped);
+            return;
+          }
+        }
         setLedger(data);
       } finally {
-        setLedgerLoading(false);
+        if (seq === ledgerSeqRef.current) {
+          setLedgerLoading(false);
+        }
       }
     },
     [],
@@ -186,7 +212,7 @@ export function Textbooks({
       setLedger(null);
       return;
     }
-    let cancelled = false;
+    const seq = ++ledgerSeqRef.current;
     setLedgerLoading(true);
     setError(null);
     void getTextbookLedger(selectedBookId, {
@@ -195,44 +221,59 @@ export function Textbooks({
       limit: PAGE_LIMIT,
     })
       .then((data) => {
-        if (!cancelled) setLedger(data);
+        if (seq !== ledgerSeqRef.current) return;
+        if (offset > 0 && data.pages.length === 0) {
+          const clamped =
+            data.total_matching > 0
+              ? Math.max(
+                  0,
+                  Math.floor((data.total_matching - 1) / PAGE_LIMIT) *
+                    PAGE_LIMIT,
+                )
+              : 0;
+          if (clamped !== offset) {
+            setOffset(clamped);
+            return;
+          }
+        }
+        setLedger(data);
       })
       .catch((err) => {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Could not load textbook ledger.",
-          );
-        }
+        if (seq !== ledgerSeqRef.current) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not load textbook ledger.",
+        );
       })
       .finally(() => {
-        if (!cancelled) setLedgerLoading(false);
+        if (seq === ledgerSeqRef.current) setLedgerLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [selectedBookId, statusFilter, offset]);
 
   async function inspectPage(bookId: string, pageNumber: number) {
+    const seq = ++detailSeqRef.current;
     setSelectedPageNumber(pageNumber);
     setDetailLoading(true);
     setError(null);
     try {
       const detail = await getTextbookPageDetail(bookId, pageNumber);
+      if (seq !== detailSeqRef.current) return;
       setPageDetail(detail);
     } catch (err) {
+      if (seq !== detailSeqRef.current) return;
       setPageDetail(null);
       setError(
         err instanceof Error ? err.message : "Could not load page details.",
       );
     } finally {
-      setDetailLoading(false);
+      if (seq === detailSeqRef.current) setDetailLoading(false);
     }
   }
 
   function handleSelectBook(bookId: string) {
-    if (bookId === selectedBookId) return;
+    if (ingestingMode !== null || bookId === selectedBookId) return;
+    detailSeqRef.current += 1;
     setSelectedBookId(bookId);
     setStatusFilter("");
     setOffset(0);
@@ -492,8 +533,9 @@ export function Textbooks({
                   return (
                     <button
                       key={book.book_id}
-                      className="ui-transition flex w-full shrink-0 cursor-pointer flex-col gap-3 whitespace-nowrap rounded-xl border p-4 text-left"
+                      className="ui-transition flex w-full shrink-0 cursor-pointer flex-col gap-3 whitespace-nowrap rounded-xl border p-4 text-left disabled:cursor-not-allowed disabled:opacity-60"
                       type="button"
+                      disabled={ingestingMode !== null}
                       onClick={() => handleSelectBook(book.book_id)}
                       aria-pressed={isSelected}
                       style={{
@@ -680,7 +722,7 @@ export function Textbooks({
                         className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
                         type="button"
                         onClick={() => void handleIngest(false)}
-                        disabled={isBusy}
+                        disabled={isBusy || selectedBook.pending_pages === 0}
                       >
                         <span>
                           {ingestingMode === "batch"
@@ -868,15 +910,15 @@ export function Textbooks({
                         </table>
                       </div>
 
-                      {totalMatching > PAGE_LIMIT && (
+                      {(offset > 0 || totalMatching > PAGE_LIMIT) && (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <span
                             className="text-type-sm tabular-nums"
                             style={{ color: "var(--muted)" }}
                           >
-                            Showing {offset + 1}-
-                            {Math.min(offset + PAGE_LIMIT, totalMatching)} of{" "}
-                            {totalMatching}
+                            {totalMatching > 0
+                              ? `Showing ${offset + 1}-${Math.min(offset + PAGE_LIMIT, totalMatching)} of ${totalMatching}`
+                              : "Showing 0 of 0"}
                           </span>
                           <div className="flex items-center gap-2">
                             <button

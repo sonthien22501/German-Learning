@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkCheck, BookmarkPlus, Volume2, X } from "lucide-react";
-import { getTtsUrl, lookupWord, saveVocabWord } from "../api/client";
+import { lookupWord, saveVocabWord } from "../api/client";
+import { playGermanTts } from "../utils/tts";
 import type {
   AnnotatedToken,
   GermanArticle,
@@ -78,11 +79,17 @@ export function GermanAnnotatedText({
   const containerRef = useRef<HTMLDivElement>(null);
   const lookupCacheRef = useRef<Map<string, WordLookupResponse>>(new Map());
   const lookupSeqRef = useRef(0);
+  const activeTokensRef = useRef<AnnotatedToken[]>(tokens);
 
   const effectiveSentenceDe = useMemo(
     () => sentenceDe ?? buildSentence(tokens),
     [sentenceDe, tokens],
   );
+
+  useEffect(() => {
+    activeTokensRef.current = tokens;
+    setActiveIndex(null);
+  }, [tokens]);
 
   useEffect(() => {
     if (activeIndex === null) return;
@@ -107,7 +114,10 @@ export function GermanAnnotatedText({
     };
   }, [activeIndex]);
 
-  const activeToken = activeIndex !== null ? tokens[activeIndex] : null;
+  const activeToken =
+    activeIndex !== null && activeTokensRef.current === tokens
+      ? tokens[activeIndex]
+      : null;
 
   useEffect(() => {
     lookupSeqRef.current += 1;
@@ -133,7 +143,7 @@ export function GermanAnnotatedText({
     const queryWord = activeToken.is_noun
       ? activeToken.lemma || activeToken.text
       : activeToken.text;
-    const cacheKey = queryWord.trim().toLowerCase();
+    const cacheKey = `${queryWord.trim()}::${sentenceDe ?? ""}`;
     const cached = lookupCacheRef.current.get(cacheKey);
     if (cached) {
       setLookupLoading(false);
@@ -180,15 +190,12 @@ export function GermanAnnotatedText({
     if (!speakPhrase) return;
     setAudioError(null);
     setPlayingRate(rate);
-    const audio = new Audio(getTtsUrl(speakPhrase, rate));
-    audio.onended = () => setPlayingRate(null);
-    audio.onerror = () => {
-      setPlayingRate(null);
-      setAudioError("Anna audio is unavailable right now.");
-    };
-    void audio.play().catch(() => {
-      setPlayingRate(null);
-      setAudioError("Audio playback was blocked.");
+    playGermanTts(speakPhrase, rate, {
+      onEnd: () => setPlayingRate(null),
+      onError: (msg) => {
+        setPlayingRate(null);
+        setAudioError(msg);
+      },
     });
   }
 
@@ -247,7 +254,22 @@ export function GermanAnnotatedText({
 
           if (token.is_noun && token.article) {
             const showPrefix = token.omitted_article || showAllArticles;
-            const genderClass = getGenderClass(token.article);
+            const barePlural = (token.plural ?? "")
+              .replace(/^(die|der|das)\s+/i, "")
+              .trim()
+              .toLowerCase();
+            const isPluralForm =
+              Boolean(barePlural) &&
+              Boolean(token.lemma) &&
+              token.text.toLowerCase() !== token.lemma!.toLowerCase() &&
+              (token.text.toLowerCase() === barePlural ||
+                token.text.toLowerCase() === `${barePlural}n`);
+            const displayArticle = isPluralForm ? "die" : token.article;
+            const badgeText =
+              isPluralForm && token.article !== "die"
+                ? `die · Pl. (${token.article})`
+                : displayArticle;
+            const genderClass = getGenderClass(displayArticle);
 
             return (
               <span key={`${token.text}-${idx}`} className={spacingClass}>
@@ -256,11 +278,11 @@ export function GermanAnnotatedText({
                   type="button"
                   onClick={() => setActiveIndex(isOpen ? null : idx)}
                   aria-expanded={isOpen}
-                  aria-label={`${token.article} ${token.text}${token.en ? `, ${token.en}` : ""}`}
+                  aria-label={`${displayArticle} ${token.text}${token.en ? `, ${token.en}` : ""}`}
                 >
                   {showPrefix && (
                     <span className="text-type-sm font-semibold">
-                      [{token.article}]
+                      [{badgeText}]
                     </span>
                   )}
                   <span>{token.text}</span>

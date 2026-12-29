@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { Bookmark, ExternalLink, Plus, Trash2, X } from "lucide-react";
 import {
   createResource,
@@ -52,6 +58,8 @@ export function ResourcesPanel() {
   const [formOpen, setFormOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  const fetchSeqRef = useRef(0);
 
   const [newCategory, setNewCategory] = useState<ResourceCategory>("grammar");
   const [newLevel, setNewLevel] = useState("A1-B2");
@@ -62,6 +70,7 @@ export function ResourcesPanel() {
   const [newHowToEn, setNewHowToEn] = useState("");
 
   const fetchResources = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -71,13 +80,17 @@ export function ResourcesPanel() {
         search,
         bookmarked_only: bookmarkedOnly,
       });
+      if (seq !== fetchSeqRef.current) return;
       setResources(data.resources);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       setError(
         err instanceof Error ? err.message : "Could not load resources.",
       );
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [category, level, search, bookmarkedOnly]);
 
@@ -86,6 +99,8 @@ export function ResourcesPanel() {
   }, [fetchResources]);
 
   async function handleToggleBookmark(resource: LearningResource) {
+    if (busyIds.has(resource.id)) return;
+    setBusyIds((prev) => new Set(prev).add(resource.id));
     setError(null);
     try {
       const updated = await updateResource(resource.id, {
@@ -100,10 +115,18 @@ export function ResourcesPanel() {
       setError(
         err instanceof Error ? err.message : "Could not update bookmark.",
       );
+    } finally {
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(resource.id);
+        return next;
+      });
     }
   }
 
   async function handleDelete(resource: LearningResource) {
+    if (busyIds.has(resource.id)) return;
+    setBusyIds((prev) => new Set(prev).add(resource.id));
     setError(null);
     try {
       await deleteResource(resource.id);
@@ -112,6 +135,12 @@ export function ResourcesPanel() {
       setError(
         err instanceof Error ? err.message : "Could not delete resource.",
       );
+    } finally {
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(resource.id);
+        return next;
+      });
     }
   }
 
@@ -130,7 +159,7 @@ export function ResourcesPanel() {
 
     setSaving(true);
     try {
-      const created = await createResource({
+      await createResource({
         category: newCategory,
         level_range: newLevel.trim() || "A1-B2",
         title: newTitle.trim(),
@@ -139,7 +168,7 @@ export function ResourcesPanel() {
         description_vi: newDescVi.trim(),
         how_to_use_en: newHowToEn.trim(),
       });
-      setResources((prev) => [created, ...prev]);
+      await fetchResources();
       setNewTitle("");
       setNewUrl("");
       setNewDescEn("");
@@ -539,8 +568,9 @@ export function ResourcesPanel() {
 
               <div className="flex shrink-0 items-center gap-2">
                 <button
-                  className={`ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border ${resource.is_bookmarked ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
+                  className={`ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border disabled:cursor-not-allowed disabled:opacity-50 ${resource.is_bookmarked ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
                   type="button"
+                  disabled={busyIds.has(resource.id)}
                   aria-pressed={resource.is_bookmarked}
                   aria-label={
                     resource.is_bookmarked
@@ -553,8 +583,9 @@ export function ResourcesPanel() {
                 </button>
                 {!resource.is_builtin && (
                   <button
-                    className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md"
+                    className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md disabled:cursor-not-allowed disabled:opacity-50"
                     type="button"
+                    disabled={busyIds.has(resource.id)}
                     aria-label={`Delete ${resource.title}`}
                     onClick={() => void handleDelete(resource)}
                   >

@@ -152,4 +152,42 @@ struct TriggerAndGameTests {
         #expect(noArticleWord.menuBarTitle == "lernen · học")
         #expect(noArticleWord.hudText == "lernen · học · to learn")
     }
+
+    @Test("Excludes IDEs, terminals, and meeting apps from fullscreen game detection while keeping real games")
+    func excludesProductivityAppsFromFullscreenGameDetection() {
+        let detector = GameDetector(config: DaemonConfig())
+
+        let productivityFullscreen: [AppSnapshot] = [
+            AppSnapshot(bundleId: "com.microsoft.VSCode", appName: "Visual Studio Code", isFullscreen: true),
+            AppSnapshot(bundleId: "com.apple.dt.Xcode", appName: "Xcode", isFullscreen: true),
+            AppSnapshot(bundleId: "com.apple.Terminal", appName: "Terminal", isFullscreen: true),
+            AppSnapshot(bundleId: "com.googlecode.iterm2", appName: "iTerm2", isFullscreen: true),
+            AppSnapshot(bundleId: "com.mitchellh.ghostty", appName: "Ghostty", isFullscreen: true),
+            AppSnapshot(bundleId: "us.zoom.xos", appName: "zoom.us", isFullscreen: true),
+            AppSnapshot(bundleId: "com.tinyspeck.slackmacgap", appName: "Slack", isFullscreen: true),
+            AppSnapshot(bundleId: "com.hnc.Discord", appName: "Discord", isFullscreen: true),
+            AppSnapshot(bundleId: "com.google.antigravity", appName: "Antigravity", isFullscreen: true),
+        ]
+
+        for app in productivityFullscreen {
+            #expect(!detector.isGameActive(app), "Expected \(app.appName) fullscreen NOT to count as game")
+        }
+
+        // Exiting fullscreen VS Code must never trigger postGame warmup
+        var engine = TriggerEngine(config: DaemonConfig(postGameCooldownSeconds: 5, browserTriggerSeconds: 1200))
+        let vscode = AppSnapshot(bundleId: "com.microsoft.VSCode", appName: "Visual Studio Code", isFullscreen: true)
+        let finder = AppSnapshot(bundleId: "com.apple.finder", appName: "Finder", isFullscreen: false)
+        #expect(engine.tick(now: baseTime, snapshot: vscode) == .none)
+        #expect(engine.tick(now: baseTime.addingTimeInterval(60), snapshot: finder) == .none)
+        #expect(engine.tick(now: baseTime.addingTimeInterval(70), snapshot: finder) == .none)
+
+        // Unknown fullscreen app still counts as game (existing heuristic)
+        let indieGame = AppSnapshot(bundleId: "com.example.SomeIndieGame", appName: "SomeIndieGame", isFullscreen: true)
+        #expect(detector.isGameActive(indieGame))
+
+        // Shared ISO-8601 parser handles fractional and standard timestamps
+        let parsed = TickerWord.parseISO8601("2027-01-01T12:00:00.123456+00:00")
+        #expect(parsed != nil)
+        #expect(TickerWord.parseISO8601("not-a-date") == nil)
+    }
 }

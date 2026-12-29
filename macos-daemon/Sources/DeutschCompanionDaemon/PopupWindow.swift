@@ -3,11 +3,40 @@ import DeutschCompanionCore
 import WebKit
 
 @MainActor
-final class PopupWindow: NSObject, WKNavigationDelegate {
+private final class FocusablePopupPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        NSApp.activate(ignoringOtherApps: true)
+        makeKeyAndOrderFront(nil)
+        super.mouseDown(with: event)
+    }
+}
+
+@MainActor
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: (any WKScriptMessageHandler)?
+
+    init(target: any WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+@MainActor
+final class PopupWindow: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSWindowDelegate {
     private let baseURL: URL
     private let popupURL: URL
     private let panel: NSPanel
     private let webView: WKWebView
+    var onSnoozeReceived: ((Date?) -> Void)?
 
     init(baseURL: URL) {
         self.baseURL = baseURL
@@ -15,9 +44,9 @@ final class PopupWindow: NSObject, WKNavigationDelegate {
         components?.queryItems = [URLQueryItem(name: "mode", value: "popup")]
         self.popupURL = components?.url ?? baseURL
 
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 620),
-            styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
+        let panel = FocusablePopupPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 640),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered,
             defer: false
         )
@@ -26,6 +55,7 @@ final class PopupWindow: NSObject, WKNavigationDelegate {
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = false
         panel.minSize = NSSize(width: 380, height: 480)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
@@ -37,18 +67,53 @@ final class PopupWindow: NSObject, WKNavigationDelegate {
         self.webView = webView
         super.init()
 
+        webConfig.userContentController.add(WeakScriptMessageHandler(target: self), name: "dcSnooze")
+        panel.delegate = self
         webView.navigationDelegate = self
         panel.contentView = webView
         panel.center()
     }
 
+    deinit {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dcSnooze")
+    }
+
+    var isVisible: Bool {
+        panel.isVisible
+    }
+
+    func hide() {
+        panel.orderOut(nil)
+    }
+
     func show(reason: TriggerReason? = nil, activateApp: Bool = false) {
         panel.title = Self.title(for: reason)
-        loadPopup()
-        panel.makeKeyAndOrderFront(nil)
+        if !panel.isVisible {
+            loadPopup()
+        }
         if activateApp {
             NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(webView)
+        } else {
+            panel.orderFrontRegardless()
         }
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard message.name == "dcSnooze" else { return }
+        let body = message.body as? [String: Any]
+        let rawUntil = body?["snoozed_until"] as? String
+        let snoozeDate = TickerWord.parseISO8601(rawUntil)
+        onSnoozeReceived?(snoozeDate)
+        hide()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        panel.makeFirstResponder(webView)
     }
 
     func loadPopup() {

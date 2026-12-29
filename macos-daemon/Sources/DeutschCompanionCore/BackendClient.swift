@@ -11,6 +11,7 @@ public struct TickerWord: Codable, Equatable, Sendable {
     public let exampleDe: String
     public let exampleEn: String
     public let exampleVi: String
+    public let snoozedUntil: String?
 
     enum CodingKeys: String, CodingKey {
         case vocabId = "vocab_id"
@@ -23,6 +24,7 @@ public struct TickerWord: Codable, Equatable, Sendable {
         case exampleDe = "example_de"
         case exampleEn = "example_en"
         case exampleVi = "example_vi"
+        case snoozedUntil = "snoozed_until"
     }
 
     public init(
@@ -35,7 +37,8 @@ public struct TickerWord: Codable, Equatable, Sendable {
         stage: String,
         exampleDe: String,
         exampleEn: String,
-        exampleVi: String
+        exampleVi: String,
+        snoozedUntil: String? = nil
     ) {
         self.vocabId = vocabId
         self.article = article
@@ -47,6 +50,25 @@ public struct TickerWord: Codable, Equatable, Sendable {
         self.exampleDe = exampleDe
         self.exampleEn = exampleEn
         self.exampleVi = exampleVi
+        self.snoozedUntil = snoozedUntil
+    }
+
+    public static func parseISO8601(_ raw: String?) -> Date? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: raw) {
+            return date
+        }
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        return standard.date(from: raw)
+    }
+
+    public func snoozedUntilDate() -> Date? {
+        Self.parseISO8601(snoozedUntil)
     }
 
     public var menuBarTitle: String {

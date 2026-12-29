@@ -4,6 +4,7 @@ import {
   type EnrichedCue,
   type ExtensionSettings,
   type GrammarRole,
+  type HabitQuizCard,
   type SubtitlePlacement,
   type WordLookupResponse,
 } from "../types";
@@ -25,6 +26,10 @@ export interface SubtitleOverlayCallbacks {
   onToggleAllArticles?: () => void;
   onReplayCue?: () => void;
   onStepFontSize?: (delta: -1 | 1) => void;
+  onSaveStudyCard?: (
+    card: HabitQuizCard,
+  ) => Promise<{ already_saved: boolean }>;
+  onNextStudyCard?: () => void;
 }
 
 const WORD_TOKEN_RE = /[A-Za-zÄÖÜäöüß]/;
@@ -695,12 +700,126 @@ const OVERLAY_STYLES = `
   display: none;
 }
 
+.dc-study-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+}
+
+.dc-study-label {
+  margin: 0;
+  font-size: var(--dc-font-sm);
+  font-weight: 600;
+  color: var(--dc-muted);
+}
+
+.dc-study-word-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dc-study-lemma {
+  font-size: var(--dc-font-de);
+  font-weight: 700;
+  color: var(--dc-text);
+}
+
+.dc-study-meanings {
+  font-size: var(--dc-font-sub);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.dc-study-example {
+  margin: 0;
+  font-size: var(--dc-font-sm);
+  color: var(--dc-muted);
+}
+
+.dc-study-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dc-study-quiz {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dc-border);
+}
+
+.dc-study-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dc-study-option {
+  appearance: none;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dc-border);
+  background: var(--dc-btn-bg);
+  color: var(--dc-text);
+  font: inherit;
+  font-size: var(--dc-font-sm);
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 160ms var(--dc-ease), border-color 160ms var(--dc-ease);
+}
+
+.dc-study-option:hover {
+  background: var(--dc-btn-hover);
+}
+
+.dc-study-option:focus-visible {
+  outline: 2px solid var(--dc-accent);
+  outline-offset: 2px;
+}
+
+.dc-study-option.is-correct {
+  background: var(--dc-ok-bg);
+  border-color: var(--dc-das-border);
+  color: var(--dc-ok-ink);
+}
+
+.dc-study-option.is-wrong {
+  background: var(--dc-die-bg);
+  border-color: var(--dc-die-border);
+  color: var(--dc-die-ink);
+}
+
+.dc-study-feedback {
+  margin: 0;
+  font-size: var(--dc-font-sm);
+  font-weight: 600;
+}
+
+.dc-study-feedback.is-correct {
+  color: var(--dc-ok-ink);
+}
+
+.dc-study-feedback.is-wrong {
+  color: var(--dc-die-ink);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dc-token-noun,
   .dc-token-word,
   .dc-popover,
   .dc-btn,
   .dc-seg-btn,
+  .dc-study-option,
   .dc-cue-stale {
     transition: none;
   }
@@ -764,6 +883,11 @@ export class SubtitleOverlay {
   private offline = false;
   private currentCue: EnrichedCue | null = null;
   private lastCue: EnrichedCue | null = null;
+  private studyCard: HabitQuizCard | null = null;
+  private studyQuizOpen = false;
+  private studyFeedback: { ok: boolean; text: string; picked: string } | null =
+    null;
+  private studySaved = false;
   private inspected: { token: AnnotatedToken; cue: EnrichedCue } | null = null;
   private inspectSeq = 0;
   private offlinePillEl: HTMLDivElement | null = null;
@@ -850,10 +974,23 @@ export class SubtitleOverlay {
     this.renderOfflinePill();
   }
 
+  setStudyMode(card: HabitQuizCard | null): void {
+    this.studyCard = card;
+    this.studyQuizOpen = false;
+    this.studyFeedback = null;
+    this.studySaved = false;
+    this.render();
+  }
+
   renderCue(cue: EnrichedCue | null): void {
     this.currentCue = cue;
     if (cue) {
       this.lastCue = cue;
+      if (this.studyCard) {
+        this.studyCard = null;
+        this.studyQuizOpen = false;
+        this.studyFeedback = null;
+      }
     }
     this.render();
   }
@@ -1014,16 +1151,25 @@ export class SubtitleOverlay {
   private appendCueContent(container: HTMLElement, cue: EnrichedCue): boolean {
     const needsGemini =
       cue.translation_source === "needs_gemini" && !cue.text_de.trim();
+    const translating =
+      cue.translation_source === "pending" && !cue.text_de.trim();
     const hasDE = this.settings.showDE && Boolean(cue.text_de.trim());
     const hasVI = this.settings.showVI && Boolean(cue.text_vi.trim());
     const hasEN = this.settings.showEN && Boolean(cue.text_en.trim());
-    if (!hasDE && !hasVI && !hasEN && !needsGemini) return false;
+    if (!hasDE && !hasVI && !hasEN && !needsGemini && !translating) {
+      return false;
+    }
 
     if (needsGemini) {
       const hint = document.createElement("p");
       hint.className = "dc-empty-hint";
       hint.textContent =
         "German translation needs Gemini API key enabled in Local Brain";
+      container.appendChild(hint);
+    } else if (translating) {
+      const hint = document.createElement("p");
+      hint.className = "dc-empty-hint";
+      hint.textContent = "Translating to German...";
       container.appendChild(hint);
     }
 
@@ -1062,6 +1208,212 @@ export class SubtitleOverlay {
     }
   }
 
+  private buildStudyModeElement(card: HabitQuizCard): HTMLDivElement {
+    const wrap = document.createElement("div");
+    wrap.className = "dc-study-card";
+
+    const label = document.createElement("p");
+    label.className = "dc-study-label";
+    label.textContent = "No captions on this video — Daily German Micro-Card";
+    wrap.appendChild(label);
+
+    const isQuizActive = this.studyQuizOpen && card.options.length > 0;
+    const isAnswered = Boolean(this.studyFeedback?.ok);
+    const hideLemma =
+      isQuizActive && !isAnswered && card.prompt_type === "chunk_mc";
+    const hideArticle =
+      isQuizActive &&
+      !isAnswered &&
+      (card.prompt_type === "article_mc" || card.prompt_type === "chunk_mc");
+    const hideMeaning =
+      isQuizActive &&
+      !isAnswered &&
+      (card.prompt_type === "meaning_mc" || !card.prompt_type);
+    const hideExample =
+      isQuizActive &&
+      !isAnswered &&
+      (card.prompt_type === "chunk_mc" || card.prompt_type === "article_mc");
+
+    if (!hideLemma) {
+      const wordRow = document.createElement("div");
+      wordRow.className = "dc-study-word-row";
+      if (card.article && !hideArticle) {
+        const art = document.createElement("span");
+        art.className = "dc-popover-art";
+        const artCls = articleClass(card.article);
+        if (artCls) art.classList.add(artCls);
+        art.textContent = card.article;
+        wordRow.appendChild(art);
+      }
+      const lemmaEl = document.createElement("span");
+      lemmaEl.className = "dc-study-lemma";
+      lemmaEl.textContent = card.lemma;
+      wordRow.appendChild(lemmaEl);
+      if (card.plural) {
+        const pl = document.createElement("span");
+        pl.className = "dc-popover-meta";
+        pl.textContent = `(${card.plural})`;
+        wordRow.appendChild(pl);
+      }
+      wrap.appendChild(wordRow);
+    }
+
+    if (!hideMeaning) {
+      const meanings = document.createElement("div");
+      meanings.className = "dc-study-meanings";
+      if (card.en) {
+        const en = document.createElement("span");
+        en.className = "dc-meaning-en";
+        en.textContent = card.en;
+        meanings.appendChild(en);
+      }
+      if (card.vi) {
+        const vi = document.createElement("span");
+        vi.className = "dc-meaning-vi";
+        vi.textContent = card.vi;
+        meanings.appendChild(vi);
+      }
+      wrap.appendChild(meanings);
+    }
+
+    if (card.example_de && !hideExample) {
+      const ex = document.createElement("p");
+      ex.className = "dc-study-example";
+      ex.textContent = card.example_de;
+      wrap.appendChild(ex);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "dc-study-actions";
+
+    const speakPhrase = [card.article, card.lemma].filter(Boolean).join(" ");
+    if (!hideArticle && !hideLemma) {
+      const listenBtn = document.createElement("button");
+      listenBtn.type = "button";
+      listenBtn.className = "dc-btn dc-study-listen";
+      listenBtn.appendChild(
+        createSvgIcon([
+          "M11 5 6 9H2v6h4l5 4V5z",
+          "M15.54 8.46a5 5 0 0 1 0 7.07",
+        ]),
+      );
+      const listenText = document.createElement("span");
+      listenText.textContent = "Listen";
+      listenBtn.appendChild(listenText);
+      listenBtn.addEventListener("click", () => {
+        void this.callbacks.onSpeak(speakPhrase, 1.0);
+      });
+      actions.appendChild(listenBtn);
+    }
+
+    const testBtn = document.createElement("button");
+    testBtn.type = "button";
+    testBtn.className = "dc-btn dc-study-test";
+    testBtn.setAttribute("aria-pressed", String(this.studyQuizOpen));
+    testBtn.textContent = this.studyQuizOpen ? "Hide Check" : "Test Me";
+    testBtn.addEventListener("click", () => {
+      this.studyQuizOpen = !this.studyQuizOpen;
+      this.studyFeedback = null;
+      this.render();
+    });
+    actions.appendChild(testBtn);
+
+    if (this.callbacks.onSaveStudyCard) {
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = this.studySaved
+        ? "dc-btn dc-btn-saved dc-study-save"
+        : "dc-btn dc-btn-primary dc-study-save";
+      saveBtn.disabled = this.studySaved;
+      saveBtn.textContent = this.studySaved ? "Saved" : "Save";
+      saveBtn.addEventListener("click", () => {
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Saving...";
+        void this.callbacks
+          .onSaveStudyCard?.(card)
+          .then(() => {
+            this.studySaved = true;
+            saveBtn.className = "dc-btn dc-btn-saved dc-study-save";
+            saveBtn.textContent = "Saved";
+          })
+          .catch(() => {
+            saveBtn.disabled = false;
+            saveBtn.textContent = "Retry Save";
+          });
+      });
+      actions.appendChild(saveBtn);
+    }
+
+    if (this.callbacks.onNextStudyCard) {
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.className = "dc-btn dc-study-next";
+      nextBtn.textContent = "Next Card";
+      nextBtn.addEventListener("click", () => {
+        this.callbacks.onNextStudyCard?.();
+      });
+      actions.appendChild(nextBtn);
+    }
+
+    wrap.appendChild(actions);
+
+    if (isQuizActive) {
+      const quizWrap = document.createElement("div");
+      quizWrap.className = "dc-study-quiz";
+
+      if (card.prompt) {
+        const promptEl = document.createElement("p");
+        promptEl.className = "dc-study-label";
+        promptEl.textContent = card.prompt;
+        quizWrap.appendChild(promptEl);
+      }
+      if (card.prompt_de) {
+        const promptDeEl = document.createElement("p");
+        promptDeEl.className = "dc-study-example";
+        promptDeEl.textContent = card.prompt_de;
+        quizWrap.appendChild(promptDeEl);
+      }
+
+      const opts = document.createElement("div");
+      opts.className = "dc-study-options";
+      for (const option of card.options) {
+        const optBtn = document.createElement("button");
+        optBtn.type = "button";
+        optBtn.className = "dc-study-option";
+        optBtn.textContent = option;
+        if (this.studyFeedback?.picked === option) {
+          optBtn.classList.add(
+            this.studyFeedback.ok ? "is-correct" : "is-wrong",
+          );
+        }
+        optBtn.addEventListener("click", () => {
+          const isCorrect = option === card.correct_answer;
+          this.studyFeedback = {
+            ok: isCorrect,
+            picked: option,
+            text: isCorrect
+              ? `Correct — ${speakPhrase}: ${card.en}${card.vi ? ` (${card.vi})` : ""}`
+              : "Try again — pick the matching option.",
+          };
+          this.render();
+        });
+        opts.appendChild(optBtn);
+      }
+      quizWrap.appendChild(opts);
+
+      if (this.studyFeedback) {
+        const fb = document.createElement("p");
+        fb.className = `dc-study-feedback ${this.studyFeedback.ok ? "is-correct" : "is-wrong"}`;
+        fb.textContent = this.studyFeedback.text;
+        quizWrap.appendChild(fb);
+      }
+
+      wrap.appendChild(quizWrap);
+    }
+
+    return wrap;
+  }
+
   private render(): void {
     if (this.popoverEl && this.popoverEl.parentElement) {
       this.popoverEl.remove();
@@ -1091,6 +1443,8 @@ export class SubtitleOverlay {
           body.classList.add("dc-cue-stale");
         }
         this.appendCueContent(body, displayCue);
+      } else if (this.studyCard) {
+        body.appendChild(this.buildStudyModeElement(this.studyCard));
       } else {
         const hint = document.createElement("p");
         hint.className = "dc-empty-hint";
@@ -1111,6 +1465,13 @@ export class SubtitleOverlay {
 
     const cue = this.currentCue;
     if (!cue) {
+      if (this.studyCard) {
+        const card = document.createElement("div");
+        card.className = "dc-card";
+        card.appendChild(this.buildStudyModeElement(this.studyCard));
+        this.cardEl = card;
+        this.stage.appendChild(card);
+      }
       this.attachPopover();
       return;
     }

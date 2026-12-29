@@ -24,45 +24,118 @@ export function sendRuntimeMessage(
   msg: BackgroundRequest,
 ): Promise<BackgroundResponse> {
   return new Promise((resolve) => {
-    chrome.runtime.sendMessage(
-      msg,
-      (response: BackgroundResponse | undefined) => {
-        if (chrome.runtime.lastError || !response) {
-          resolve({
-            ok: false,
-            offline: true,
-            error: chrome.runtime.lastError?.message ?? "No response",
-          });
-          return;
-        }
-        resolve(response);
-      },
-    );
+    try {
+      chrome.runtime.sendMessage(
+        msg,
+        (response: BackgroundResponse | undefined) => {
+          try {
+            if (chrome.runtime.lastError || !response) {
+              const errMsg = chrome.runtime.lastError?.message ?? "No response";
+              resolve({
+                ok: false,
+                offline: true,
+                error: errMsg.includes("Extension context invalidated")
+                  ? "Extension reloaded"
+                  : errMsg,
+              });
+              return;
+            }
+            resolve(response);
+          } catch {
+            resolve({
+              ok: false,
+              offline: true,
+              error: "Extension reloaded",
+            });
+          }
+        },
+      );
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      resolve({
+        ok: false,
+        offline: true,
+        error: raw.includes("Extension context invalidated")
+          ? "Extension reloaded"
+          : raw,
+      });
+    }
   });
 }
 
 export function loadChromeSettings(): Promise<ExtensionSettings> {
   return new Promise((resolve) => {
-    chrome.storage.sync.get(STORAGE_KEY, (data) => {
-      const saved = data[STORAGE_KEY] as Partial<ExtensionSettings> | undefined;
-      resolve(mergeSettings(saved));
-    });
+    try {
+      chrome.storage.sync.get(STORAGE_KEY, (data) => {
+        try {
+          if (chrome.runtime?.lastError) {
+            resolve({ ...DEFAULT_SETTINGS });
+            return;
+          }
+          const saved = data?.[STORAGE_KEY] as
+            Partial<ExtensionSettings> | undefined;
+          resolve(mergeSettings(saved));
+        } catch {
+          resolve({ ...DEFAULT_SETTINGS });
+        }
+      });
+    } catch {
+      resolve({ ...DEFAULT_SETTINGS });
+    }
   });
 }
 
 export function saveChromeSettings(next: ExtensionSettings): Promise<void> {
   return new Promise((resolve) => {
-    chrome.storage.sync.set({ [STORAGE_KEY]: next }, () => resolve());
+    try {
+      chrome.storage.sync.set({ [STORAGE_KEY]: next }, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export function loadLocalStorage<T>(key: string, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get(key, (data) => {
+        try {
+          if (chrome.runtime?.lastError || !data || !(key in data)) {
+            resolve(fallback);
+            return;
+          }
+          resolve(data[key] as T);
+        } catch {
+          resolve(fallback);
+        }
+      });
+    } catch {
+      resolve(fallback);
+    }
+  });
+}
+
+export function saveLocalStorage<T>(key: string, value: T): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.set({ [key]: value }, () => resolve());
+    } catch {
+      resolve();
+    }
   });
 }
 
 export function subscribeChromeSettings(
   onChange: (next: ExtensionSettings) => void,
 ): void {
-  chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "sync" || !changes[STORAGE_KEY]) return;
-    const updated = changes[STORAGE_KEY].newValue as
-      Partial<ExtensionSettings> | undefined;
-    onChange(mergeSettings(updated));
-  });
+  try {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "sync" || !changes[STORAGE_KEY]) return;
+      const updated = changes[STORAGE_KEY].newValue as
+        Partial<ExtensionSettings> | undefined;
+      onChange(mergeSettings(updated));
+    });
+  } catch {
+    // Ignore invalidated context on listener attach
+  }
 }

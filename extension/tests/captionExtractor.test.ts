@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   alignAnyPrimaryTrack,
   alignParallelTracks,
+  buildTranslatedTrackUrl,
   extractCaptionTracksFromHtml,
   findActiveCue,
   normalizeLiveCaptionText,
@@ -156,6 +157,17 @@ describe("findActiveCue", () => {
     expect(findActiveCue(cues, 4200)).toBe(1);
     expect(findActiveCue([], 1000)).toBe(-1);
   });
+
+  it("finds enclosing cue when ASR cues overlap (0..5000ms followed by 1000..3000ms at 3500ms)", () => {
+    const overlapping = [
+      { start_ms: 0, end_ms: 5000 },
+      { start_ms: 1000, end_ms: 3000 },
+      { start_ms: 1500, end_ms: 2800 },
+    ];
+    expect(findActiveCue(overlapping, 3500)).toBe(0);
+    expect(findActiveCue(overlapping, 2000)).toBe(2);
+    expect(findActiveCue(overlapping, 5000)).toBe(-1);
+  });
 });
 
 describe("normalizeLiveCaptionText", () => {
@@ -170,6 +182,20 @@ describe("normalizeLiveCaptionText", () => {
 });
 
 describe("alignAnyPrimaryTrack", () => {
+  it("sorts unsorted primary cues by start_ms ascending", () => {
+    const unsortedDe = [
+      { start_ms: 5000, end_ms: 7000, text: "Zweiter Satz." },
+      { start_ms: 1000, end_ms: 3000, text: "Erster Satz." },
+    ];
+    const aligned = alignAnyPrimaryTrack(unsortedDe, [], []);
+    expect(aligned.map((c) => c.start_ms)).toEqual([1000, 5000]);
+    expect(aligned.map((c) => c.index)).toEqual([0, 1]);
+    expect(aligned.map((c) => c.text_de)).toEqual([
+      "Erster Satz.",
+      "Zweiter Satz.",
+    ]);
+  });
+
   it("aligns around English track when German track is missing", () => {
     const en = [
       { start_ms: 1000, end_ms: 3000, text: "I drink coffee." },
@@ -198,5 +224,18 @@ describe("alignAnyPrimaryTrack", () => {
         source_lang: "en",
       },
     ]);
+  });
+});
+
+describe("buildTranslatedTrackUrl", () => {
+  it("appends or replaces tlang and sets fmt=json3", () => {
+    const url = buildTranslatedTrackUrl(
+      "https://www.youtube.com/api/timedtext?v=abc&lang=vi&tlang=fr",
+      "de",
+    );
+    const parsed = new URL(url);
+    expect(parsed.searchParams.get("tlang")).toBe("de");
+    expect(parsed.searchParams.get("fmt")).toBe("json3");
+    expect(parsed.searchParams.get("v")).toBe("abc");
   });
 });

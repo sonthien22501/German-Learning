@@ -47,6 +47,7 @@ export interface StageDetail {
   order_index: number;
   unlocked: boolean;
   mastered: boolean;
+  learned_vocab_count?: number;
 }
 
 export interface GrammarConcept {
@@ -74,6 +75,14 @@ export interface VocabItem {
   example_de: string;
   example_en: string;
   example_vi: string;
+  learned?: boolean;
+  attempts?: number;
+  mastery_score?: number;
+  next_review_at?: string | null;
+}
+
+export interface UserPrefsResponse {
+  write_rep_target: number;
 }
 
 export interface CurriculumResponse {
@@ -271,12 +280,20 @@ export interface TickerItem {
   example_en: string;
   example_vi: string;
   tip?: TickerTip | null;
+  words_completed_since_snooze?: number;
 }
 
 export interface SnoozeResponse {
   snoozed_until: string | null;
   accepted: boolean;
   required_words: number;
+}
+
+export interface HabitCompleteResponse {
+  updated_count: number;
+  words_completed_since_snooze: number;
+  required_snooze_words: number;
+  source: string;
 }
 
 export interface WeakConcept {
@@ -559,6 +576,7 @@ export interface ImmersionPromoteRequest {
   words?: Array<{ lemma: string; article?: string }>;
   top_n?: number;
   stage_code?: string;
+  video_id?: string;
 }
 
 export interface ImmersionPromoteResponse {
@@ -566,4 +584,50 @@ export interface ImmersionPromoteResponse {
   already_saved_count: number;
   vocab_ids: string[];
   items: Array<Record<string, unknown>>;
+}
+
+export type EncounteredWordFilter =
+  "all" | "weak" | "learned" | "media" | "lookup";
+
+export type EncounteredWordStatus = "mastered" | "learning" | "seen";
+
+export interface EncounteredWordItem {
+  word_key: string;
+  vocab_id: string | null;
+  lemma: string;
+  article: GermanArticle | "";
+  plural: string;
+  pos: string;
+  stage_code: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+  sources: string[];
+  seen_count: number;
+  attempts: number;
+  correct_count: number;
+  mastery_score: number;
+  status: EncounteredWordStatus;
+  last_seen_at: string;
+}
+
+export interface EncounteredWordsCounts {
+  all: number;
+  weak: number;
+  mastered: number;
+  media: number;
+  lookup: number;
+}
+
+export interface EncounteredWordsResponse {
+  total: number;
+  counts: EncounteredWordsCounts;
+  items: EncounteredWordItem[];
+}
+
+export interface VocabEncounterResponse {
+  recorded_count: number;
+  word_keys: string[];
 }

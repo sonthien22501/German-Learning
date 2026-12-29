@@ -9,8 +9,24 @@ public struct DaemonConfig: Equatable, Sendable {
     public let gameBundleIds: Set<String>
     public let gameAppNameKeywords: [String]
     public let browserBundleIds: Set<String>
+    public let excludedFullscreenBundleIds: Set<String>
 
     public static let defaultBackendURL = URL(string: "http://127.0.0.1:8765")!
+
+    public static let defaultExcludedFullscreenBundleIds: Set<String> = [
+        "com.microsoft.vscode",
+        "com.microsoft.vscodeinsiders",
+        "com.apple.dt.xcode",
+        "com.apple.terminal",
+        "com.googlecode.iterm2",
+        "com.mitchellh.ghostty",
+        "dev.warp.warp-stable",
+        "us.zoom.xos",
+        "com.tinyspeck.slackmacgap",
+        "com.hnc.discord",
+        "com.google.antigravity",
+        "com.todesktop.230313mzl4w4u92",
+    ]
 
     public static let defaultGameBundleIds: Set<String> = [
         "com.valvesoftware.steam",
@@ -55,7 +71,8 @@ public struct DaemonConfig: Equatable, Sendable {
         browserTriggerSeconds: TimeInterval = 1200,
         gameBundleIds: Set<String> = DaemonConfig.defaultGameBundleIds,
         gameAppNameKeywords: [String] = DaemonConfig.defaultGameAppNameKeywords,
-        browserBundleIds: Set<String> = DaemonConfig.defaultBrowserBundleIds
+        browserBundleIds: Set<String> = DaemonConfig.defaultBrowserBundleIds,
+        excludedFullscreenBundleIds: Set<String> = DaemonConfig.defaultExcludedFullscreenBundleIds
     ) {
         self.backendBaseURL = backendBaseURL
         self.pollIntervalSeconds = pollIntervalSeconds
@@ -65,5 +82,6 @@ public struct DaemonConfig: Equatable, Sendable {
         self.gameBundleIds = Set(gameBundleIds.map { $0.lowercased() })
         self.gameAppNameKeywords = gameAppNameKeywords.map { $0.lowercased() }
         self.browserBundleIds = Set(browserBundleIds.map { $0.lowercased() })
+        self.excludedFullscreenBundleIds = Set(excludedFullscreenBundleIds.map { $0.lowercased() })
     }
 }

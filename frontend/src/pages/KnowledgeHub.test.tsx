@@ -361,4 +361,16 @@ describe("RandomTipSpotlight, KnowledgeHub, and ResourcesPanel", () => {
       );
     });
   });
+
+  it("Textbooks honors initialView='resources' prop", async () => {
+    render(<Textbooks initialView="resources" onPracticeStage={vi.fn()} />);
+    expect(
+      await screen.findByRole("tab", {
+        name: /Grammar & Vocab Resources/i,
+      }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      await screen.findByText("Lingolia Deutsch Grammar"),
+    ).toBeInTheDocument();
+  });
 });

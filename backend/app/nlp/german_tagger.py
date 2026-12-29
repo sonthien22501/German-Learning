@@ -683,7 +683,12 @@ def annotate_german_text(text: str, conn: sqlite3.Connection | None = None) -> d
             )
             continue
 
-        if is_alpha and lower in SEPARABLE_PREFIXES and _is_clause_final(raw_tokens, i):
+        if (
+            is_alpha
+            and not tok[0].isupper()
+            and lower in SEPARABLE_PREFIXES
+            and _is_clause_final(raw_tokens, i)
+        ):
             annotated.append(
                 {
                     "text": tok,

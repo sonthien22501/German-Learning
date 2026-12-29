@@ -4,8 +4,10 @@ import json
 import sqlite3
 from pathlib import Path
 
+from app.a11_core_seed import seed_a11_core_pack
 from app.knowledge_seed import seed_knowledge_and_resources
 from app.seed_data import EXERCISE_TEMPLATES, GRAMMAR_CONCEPTS, STAGES, VOCAB_ITEMS
+from app.survival_seed import seed_survival_pack
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS stages (
@@ -267,15 +269,40 @@ CREATE TABLE IF NOT EXISTS learning_resources (
     is_bookmarked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS encountered_words (
+    word_key TEXT PRIMARY KEY,
+    vocab_id TEXT,
+    lemma TEXT NOT NULL,
+    article TEXT NOT NULL DEFAULT '',
+    plural TEXT NOT NULL DEFAULT '',
+    pos TEXT NOT NULL DEFAULT '',
+    stage_code TEXT NOT NULL DEFAULT 'A1.1',
+    en TEXT NOT NULL DEFAULT '',
+    vi TEXT NOT NULL DEFAULT '',
+    example_de TEXT NOT NULL DEFAULT '',
+    example_en TEXT NOT NULL DEFAULT '',
+    example_vi TEXT NOT NULL DEFAULT '',
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    seen_count INTEGER NOT NULL DEFAULT 1,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_prefs (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
 def get_connection(db_path: str | Path) -> sqlite3.Connection:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), check_same_thread=False)
+    conn = sqlite3.connect(str(path), check_same_thread=False, timeout=5.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
@@ -283,6 +310,7 @@ def get_connection(db_path: str | Path) -> sqlite3.Connection:
 def init_db(db_path: str | Path) -> None:
     conn = get_connection(db_path)
     try:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA_SQL)
         conn.execute(
             """
@@ -297,11 +325,76 @@ def init_db(db_path: str | Path) -> None:
 
 def seed_database(conn: sqlite3.Connection) -> None:
     conn.execute(
+        "DELETE FROM exercise_templates WHERE id LIKE 'tb_%' AND (prompt_en LIKE '%[DE]%' OR prompt_vi LIKE '%[DE]%' OR concept_id LIKE 'tb_%')"
+    )
+    conn.execute(
+        "DELETE FROM grammar_concepts WHERE id LIKE 'tb_%' AND (explanation_en = explanation_vi OR length(trim(explanation_en)) < 25 OR title_de LIKE '%ÜBUNGEN%' OR title_de LIKE '%0))%')"
+    )
+    conn.execute(
         "DELETE FROM user_vocab_mastery WHERE vocab_id IN (SELECT id FROM vocab_items WHERE id LIKE 'tb_v_%' AND (en LIKE '[DE]%' OR vi LIKE '[DE]%'))"
     )
     conn.execute(
         "DELETE FROM vocab_items WHERE id LIKE 'tb_v_%' AND (en LIKE '[DE]%' OR vi LIKE '[DE]%')"
     )
+    orphaned_pages = conn.execute(
+        """
+        SELECT DISTINCT book_id, page_number
+        FROM textbook_extractions
+        WHERE (item_type = 'concept' AND item_id NOT IN (SELECT id FROM grammar_concepts))
+           OR (item_type = 'vocab' AND item_id NOT IN (SELECT id FROM vocab_items))
+           OR (item_type = 'exercise' AND item_id NOT IN (SELECT id FROM exercise_templates))
+        """
+    ).fetchall()
+    if orphaned_pages:
+        conn.execute(
+            """
+            DELETE FROM textbook_extractions
+            WHERE (item_type = 'concept' AND item_id NOT IN (SELECT id FROM grammar_concepts))
+               OR (item_type = 'vocab' AND item_id NOT IN (SELECT id FROM vocab_items))
+               OR (item_type = 'exercise' AND item_id NOT IN (SELECT id FROM exercise_templates))
+            """
+        )
+        for row in orphaned_pages:
+            book_id = row["book_id"]
+            page_number = row["page_number"]
+            counts = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN item_type = 'concept' THEN 1 ELSE 0 END) AS c_cnt,
+                    SUM(CASE WHEN item_type = 'vocab' THEN 1 ELSE 0 END) AS v_cnt,
+                    SUM(CASE WHEN item_type = 'exercise' THEN 1 ELSE 0 END) AS e_cnt
+                FROM textbook_extractions
+                WHERE book_id = ? AND page_number = ?
+                """,
+                (book_id, page_number),
+            ).fetchone()
+            c_cnt = int(counts["c_cnt"] or 0) if counts else 0
+            v_cnt = int(counts["v_cnt"] or 0) if counts else 0
+            e_cnt = int(counts["e_cnt"] or 0) if counts else 0
+            next_status = "pending" if (c_cnt + v_cnt + e_cnt) == 0 else None
+            if next_status == "pending":
+                conn.execute(
+                    """
+                    UPDATE textbook_pages
+                    SET status = 'pending',
+                        concepts_count = 0,
+                        vocab_count = 0,
+                        exercises_count = 0
+                    WHERE book_id = ? AND page_number = ? AND status = 'extracted'
+                    """,
+                    (book_id, page_number),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE textbook_pages
+                    SET concepts_count = ?,
+                        vocab_count = ?,
+                        exercises_count = ?
+                    WHERE book_id = ? AND page_number = ?
+                    """,
+                    (c_cnt, v_cnt, e_cnt, book_id, page_number),
+                )
     conn.executemany(
         """
         INSERT OR IGNORE INTO stages (code, title_de, title_en, title_vi, order_index, unlocked, mastered)
@@ -405,4 +498,6 @@ def seed_database(conn: sqlite3.Connection) -> None:
         """
     )
     seed_knowledge_and_resources(conn)
+    seed_survival_pack(conn)
+    seed_a11_core_pack(conn)
     conn.commit()

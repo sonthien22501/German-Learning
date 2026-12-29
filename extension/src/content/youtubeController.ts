@@ -1,3 +1,5 @@
+import { defaultPlayAudioBase64, speakGermanWithFallback } from "../audio/tts";
+import { buildOfflineQuizCards } from "../data/survivalPack";
 import { SubtitleOverlay } from "../overlay/SubtitleOverlay";
 import type {
   AlignedCue,
@@ -7,6 +9,8 @@ import type {
   EnrichResponse,
   EnrichedCue,
   ExtensionSettings,
+  HabitQuizCard,
+  HabitQuizResponse,
   OverlayFontSize,
   RawCue,
   SaveVocabResponse,
@@ -15,6 +19,7 @@ import type {
 } from "../types";
 import {
   alignAnyPrimaryTrack,
+  buildTranslatedTrackUrl,
   extractCaptionTracksFromHtml,
   findActiveCue,
   normalizeLiveCaptionText,
@@ -23,6 +28,8 @@ import {
   selectPreferredTracks,
   type CaptionTrackInfo,
 } from "../youtube/captionExtractor";
+
+export { defaultPlayAudioBase64 };
 
 export interface YouTubeControllerDeps {
   doc: Document;
@@ -34,11 +41,61 @@ export interface YouTubeControllerDeps {
   fetchTrackText?: (track: CaptionTrackInfo) => Promise<string>;
   playAudioBase64?: (audioBase64: string, mimeType: string) => Promise<void>;
   liveDebounceMs?: number;
+  noSubsDelayMs?: number;
+  onLearningActivity?: () => void;
 }
 
 const STYLE_ID = "dc-native-caption-style";
 const HIDE_CLASS = "dc-hide-native-captions";
 const TOGGLE_BTN_ID = "dc-yt-toggle-btn";
+const ENRICH_WINDOW_SIZE = 20;
+const FIRST_ENRICH_WINDOW_SIZE = 6;
+const DEFAULT_NO_SUBS_DELAY_MS = 3500;
+const SHORTS_PLAYER_SELECTOR =
+  "ytd-reel-video-renderer[is-active] #shorts-player, #shorts-player";
+
+function buildEnrichmentWindows(
+  cues: AlignedCue[],
+  centerIndex: number,
+  windowSize = ENRICH_WINDOW_SIZE,
+  firstWindowSize = FIRST_ENRICH_WINDOW_SIZE,
+): AlignedCue[][] {
+  if (cues.length <= firstWindowSize) return [cues];
+  const safeCenter = Math.max(0, Math.min(cues.length - 1, centerIndex));
+  const firstEnd = Math.min(cues.length, safeCenter + firstWindowSize);
+  const firstWindow = cues.slice(safeCenter, firstEnd);
+  const ordered: AlignedCue[][] = [firstWindow];
+
+  for (let i = firstEnd; i < cues.length; i += windowSize) {
+    ordered.push(cues.slice(i, i + windowSize));
+  }
+  for (let i = safeCenter; i > 0; i -= windowSize) {
+    const start = Math.max(0, i - windowSize);
+    ordered.push(cues.slice(start, i));
+  }
+  return ordered;
+}
+
+function isIdenticalTrackText(a: RawCue[], b: RawCue[]): boolean {
+  if (a.length === 0 || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].text.trim() !== b[i].text.trim()) return false;
+  }
+  return true;
+}
+
+function extractCaptionTracksFromDocument(
+  doc: Document,
+): CaptionTrackInfo[] | null {
+  const scripts = Array.from(doc.scripts ?? []);
+  for (const script of scripts) {
+    const content = script.textContent ?? "";
+    if (!content.includes('"captionTracks"')) continue;
+    const tracks = extractCaptionTracksFromHtml(content);
+    if (tracks.length > 0) return tracks;
+  }
+  return null;
+}
 
 function parseVideoIdFromLocation(loc: Location): string | null {
   if (loc.pathname === "/watch") {
@@ -76,37 +133,13 @@ function parseTrackPayload(raw: string): RawCue[] {
 function toFallbackEnriched(cues: AlignedCue[]): EnrichedCue[] {
   return cues.map((cue) => ({
     ...cue,
-    translation_source: cue.text_en || cue.text_vi ? "youtube" : "none",
+    translation_source: !cue.text_de.trim()
+      ? "pending"
+      : cue.text_en || cue.text_vi
+        ? "youtube"
+        : "none",
     tokens: [],
   }));
-}
-
-export async function defaultPlayAudioBase64(
-  audioBase64: string,
-  mimeType: string,
-): Promise<void> {
-  const binary = atob(audioBase64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const blob = new Blob([bytes], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const audio = new Audio(url);
-  let revoked = false;
-  const revoke = () => {
-    if (revoked) return;
-    revoked = true;
-    URL.revokeObjectURL(url);
-  };
-  audio.addEventListener("ended", revoke, { once: true });
-  audio.addEventListener("error", revoke, { once: true });
-  try {
-    await audio.play();
-  } catch (err) {
-    revoke();
-    throw err;
-  }
 }
 
 export class YouTubeSubtitleController {
@@ -120,18 +153,28 @@ export class YouTubeSubtitleController {
   private cues: EnrichedCue[] = [];
   private activeCueIndex = -1;
   private lastCue: EnrichedCue | null = null;
+  private hasRenderableSubtitles = false;
   private currentVideoId: string | null = null;
+  private initialPageVideoId: string | null = null;
+  private enrichedIndices = new Set<number>();
+  private indexToPos = new Map<number, number>();
   private navGeneration = 0;
+  private isInspectingWord = false;
   private pausedByExtension = false;
   private liveObserver: MutationObserver | null = null;
+  private pendingLiveObserverGen: number | null = null;
   private themeObserver: MutationObserver | null = null;
   private liveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private noSubsTimer: ReturnType<typeof setTimeout> | null = null;
+  private studyDeck: HabitQuizCard[] = [];
+  private studyIndex = 0;
   private liveRequestSeq = 0;
   private lastLiveText = "";
   private urlPollTimer: number | null = null;
   private destroyed = false;
 
   private readonly onTimeUpdate = () => this.syncActiveCue();
+  private readonly onSeeked = () => this.handleSeeked();
   private readonly onFullscreenChange = () => this.syncMountPlacement();
   private readonly onNavigateEvent = () => {
     const nextId = parseVideoIdFromLocation(this.deps.win.location);
@@ -151,20 +194,21 @@ export class YouTubeSubtitleController {
       return;
     }
 
+    const code = e.code;
     const key = e.key.toLowerCase();
-    if (key === "d") {
+    if (code === "KeyD" || (!code && key === "d")) {
       e.preventDefault();
       this.updateAndEmitSettings({
         ...this.settings,
         enabled: !this.settings.enabled,
       });
-    } else if (key === "a") {
+    } else if (code === "KeyA" || (!code && key === "a")) {
       e.preventDefault();
       this.updateAndEmitSettings({
         ...this.settings,
         showAllArticles: !this.settings.showAllArticles,
       });
-    } else if (key === "p") {
+    } else if (code === "KeyP" || (!code && key === "p")) {
       e.preventDefault();
       const order: SubtitlePlacement[] = ["below", "side", "overlay"];
       const next =
@@ -173,8 +217,14 @@ export class YouTubeSubtitleController {
         ...this.settings,
         placement: next,
       });
-    } else if (e.key === "ArrowLeft") {
-      if (this.replayCurrentCue()) {
+    } else if (code === "ArrowLeft" || (!code && e.key === "ArrowLeft")) {
+      if (
+        this.settings.enabled &&
+        parseVideoIdFromLocation(this.deps.win.location)
+      ) {
+        e.preventDefault();
+        this.replayCurrentCue();
+      } else if (this.replayCurrentCue()) {
         e.preventDefault();
       }
     }
@@ -201,17 +251,18 @@ export class YouTubeSubtitleController {
       });
     }
 
-    // Fallback poll for SPA URL changes when yt-navigate-finish is skipped
+    // Fallback poll for SPA URL changes when yt-navigate-finish is skipped (including Home exit)
     this.urlPollTimer = this.deps.win.setInterval(() => {
       this.attachToPlayer();
       this.syncMountPlacement();
       const nextId = parseVideoIdFromLocation(this.deps.win.location);
-      if (nextId && nextId !== this.currentVideoId) {
+      if (nextId !== this.currentVideoId) {
         void this.handleNavigate(nextId);
       }
     }, 1000);
 
     const initialId = parseVideoIdFromLocation(this.deps.win.location);
+    this.initialPageVideoId = initialId;
     if (initialId) {
       void this.handleNavigate(initialId);
     }
@@ -219,6 +270,11 @@ export class YouTubeSubtitleController {
 
   applySettings(settings: ExtensionSettings): void {
     this.settings = { ...settings };
+    if (!this.settings.enabled) {
+      this.isInspectingWord = false;
+      this.pausedByExtension = false;
+      this.overlay?.closeInspector();
+    }
     this.overlay?.updateSettings(this.settings);
     this.syncMountPlacement();
     this.syncNativeCaptionVisibility();
@@ -232,12 +288,21 @@ export class YouTubeSubtitleController {
     this.cues = [];
     this.activeCueIndex = -1;
     this.lastCue = null;
+    this.hasRenderableSubtitles = false;
+    this.enrichedIndices.clear();
+    this.indexToPos.clear();
     this.lastLiveText = "";
+    this.pendingLiveObserverGen = null;
     this.stopLiveObserver();
+    this.clearNoSubsTimer();
+    this.isInspectingWord = false;
     this.pausedByExtension = false;
+    this.overlay?.setOffline(false);
     this.overlay?.closeInspector();
+    this.overlay?.setStudyMode(null);
     this.overlay?.clearHistory();
     this.overlay?.renderCue(null);
+    this.syncNativeCaptionVisibility();
     this.syncMountPlacement();
 
     if (!videoId) return;
@@ -245,22 +310,62 @@ export class YouTubeSubtitleController {
 
     let aligned: AlignedCue[] = [];
     try {
-      const fetchHtml =
-        this.deps.fetchPageHtml ??
-        ((id: string) =>
-          fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`, {
-            credentials: "include",
-          }).then((r) => r.text()));
+      let tracks: CaptionTrackInfo[] | null = null;
+      if (this.initialPageVideoId && videoId === this.initialPageVideoId) {
+        tracks = extractCaptionTracksFromDocument(this.deps.doc);
+      }
+      this.initialPageVideoId = null;
 
-      const html = await fetchHtml(videoId);
-      if (this.destroyed || gen !== this.navGeneration) return;
+      if (!tracks) {
+        const fetchHtml =
+          this.deps.fetchPageHtml ??
+          ((id: string) =>
+            fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`, {
+              credentials: "include",
+            }).then((r) => r.text()));
 
-      const tracks = extractCaptionTracksFromHtml(html);
+        const html = await fetchHtml(videoId);
+        if (this.destroyed || gen !== this.navGeneration) return;
+        tracks = extractCaptionTracksFromHtml(html);
+      }
+
       const selected = selectPreferredTracks(tracks);
-      if (!selected.de && !selected.en && !selected.vi) {
+      const primaryTrack =
+        selected.de ?? selected.vi ?? selected.en ?? tracks[0];
+      if (!primaryTrack) {
         this.startLiveObserver(gen);
+        this.scheduleNoSubsStudyMode(gen);
         return;
       }
+
+      const canTranslate = primaryTrack.isTranslatable !== false;
+      const deTrack =
+        selected.de ??
+        (canTranslate
+          ? {
+              ...primaryTrack,
+              baseUrl: buildTranslatedTrackUrl(primaryTrack.baseUrl, "de"),
+              languageCode: "de",
+            }
+          : undefined);
+      const viTrack =
+        selected.vi ??
+        (canTranslate
+          ? {
+              ...primaryTrack,
+              baseUrl: buildTranslatedTrackUrl(primaryTrack.baseUrl, "vi"),
+              languageCode: "vi",
+            }
+          : undefined);
+      const enTrack =
+        selected.en ??
+        (canTranslate
+          ? {
+              ...primaryTrack,
+              baseUrl: buildTranslatedTrackUrl(primaryTrack.baseUrl, "en"),
+              languageCode: "en",
+            }
+          : undefined);
 
       const fetchTrack =
         this.deps.fetchTrackText ??
@@ -270,63 +375,115 @@ export class YouTubeSubtitleController {
           }).then((r) => r.text()));
 
       const [deRaw, viRaw, enRaw] = await Promise.all([
-        selected.de
-          ? fetchTrack(selected.de).catch(() => "")
-          : Promise.resolve(""),
-        selected.vi
-          ? fetchTrack(selected.vi).catch(() => "")
-          : Promise.resolve(""),
-        selected.en
-          ? fetchTrack(selected.en).catch(() => "")
-          : Promise.resolve(""),
+        deTrack ? fetchTrack(deTrack).catch(() => "") : Promise.resolve(""),
+        viTrack ? fetchTrack(viTrack).catch(() => "") : Promise.resolve(""),
+        enTrack ? fetchTrack(enTrack).catch(() => "") : Promise.resolve(""),
       ]);
       if (this.destroyed || gen !== this.navGeneration) return;
 
-      aligned = alignAnyPrimaryTrack(
-        parseTrackPayload(deRaw),
-        parseTrackPayload(viRaw),
-        parseTrackPayload(enRaw),
-      );
+      let deCues = parseTrackPayload(deRaw);
+      const viCues = parseTrackPayload(viRaw);
+      const enCues = parseTrackPayload(enRaw);
+      // If YouTube returned an untranslated copy for a tlang=de fallback, clear deCues so backend translates properly
+      if (
+        !selected.de &&
+        deCues.length > 0 &&
+        (isIdenticalTrackText(deCues, enCues) ||
+          isIdenticalTrackText(deCues, viCues))
+      ) {
+        deCues = [];
+      }
+
+      aligned = alignAnyPrimaryTrack(deCues, viCues, enCues);
     } catch {
       if (this.destroyed || gen !== this.navGeneration) return;
       this.startLiveObserver(gen);
+      this.scheduleNoSubsStudyMode(gen);
       return;
     }
 
     if (aligned.length === 0) {
       this.startLiveObserver(gen);
+      this.scheduleNoSubsStudyMode(gen);
       return;
     }
 
-    // Show raw cues immediately while Local Brain enriches
+    // Show raw cues immediately while Local Brain enriches progressively
     this.cues = toFallbackEnriched(aligned);
+    this.hasRenderableSubtitles = this.cues.length > 0;
+    this.indexToPos = new Map<number, number>();
+    this.cues.forEach((cue, pos) => this.indexToPos.set(cue.index, pos));
+    this.syncNativeCaptionVisibility();
     this.syncActiveCue();
 
-    const response = await this.deps.sendMessage({
-      type: "ENRICH_CUES",
-      backendUrl: this.settings.backendUrl,
-      videoId,
-      videoTitle: this.getCleanVideoTitle(),
-      includeTranslations: true,
-      cues: aligned,
-    });
-    if (this.destroyed || gen !== this.navGeneration) return;
+    const currentMs = Math.round((this.video?.currentTime ?? 0) * 1000);
+    const activeIdx = findActiveCue(aligned, currentMs);
+    const centerIdx = activeIdx >= 0 ? activeIdx : 0;
+    const windows = buildEnrichmentWindows(
+      aligned,
+      centerIdx,
+      ENRICH_WINDOW_SIZE,
+      FIRST_ENRICH_WINDOW_SIZE,
+    );
 
-    if (response.ok) {
-      const data = response.data as EnrichResponse;
-      this.cues = data.cues;
-      this.overlay?.setOffline(false);
-    } else if (response.offline) {
-      this.overlay?.setOffline(true);
+    for (const batch of windows) {
+      const pendingBatch = batch.filter(
+        (cue) => !this.enrichedIndices.has(cue.index),
+      );
+      if (pendingBatch.length === 0) continue;
+
+      let response: BackgroundResponse;
+      try {
+        response = await this.deps.sendMessage({
+          type: "ENRICH_CUES",
+          backendUrl: this.settings.backendUrl,
+          videoId,
+          videoTitle: this.getCleanVideoTitle(),
+          includeTranslations: true,
+          cues: pendingBatch,
+        });
+      } catch {
+        if (this.destroyed || gen !== this.navGeneration) return;
+        this.downgradePendingCues();
+        break;
+      }
+      if (this.destroyed || gen !== this.navGeneration) return;
+
+      if (response.ok) {
+        this.applyEnrichedResponse(response.data as EnrichResponse);
+      } else {
+        if (response.offline) {
+          this.overlay?.setOffline(true);
+        }
+        this.downgradePendingCues();
+        break;
+      }
     }
-    this.activeCueIndex = -1;
-    this.syncActiveCue();
+  }
+
+  private downgradePendingCues(): void {
+    let changed = false;
+    for (let i = 0; i < this.cues.length; i += 1) {
+      if (this.cues[i].translation_source === "pending") {
+        this.cues[i] = {
+          ...this.cues[i],
+          translation_source: "translation_unavailable",
+        };
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.activeCueIndex = -1;
+      this.syncActiveCue();
+    }
   }
 
   destroy(): void {
     this.destroyed = true;
     this.navGeneration += 1;
+    this.pendingLiveObserverGen = null;
     this.stopLiveObserver();
+    this.clearNoSubsTimer();
     if (this.themeObserver) {
       this.themeObserver.disconnect();
       this.themeObserver = null;
@@ -346,6 +503,7 @@ export class YouTubeSubtitleController {
     );
     this.deps.win.removeEventListener("popstate", this.onNavigateEvent);
     this.video?.removeEventListener("timeupdate", this.onTimeUpdate);
+    this.video?.removeEventListener("seeked", this.onSeeked);
     this.player?.classList.remove(HIDE_CLASS);
     this.deps.doc.getElementById(TOGGLE_BTN_ID)?.remove();
     this.overlay?.destroy();
@@ -450,8 +608,24 @@ export class YouTubeSubtitleController {
     return true;
   }
 
+  private resolvePlayerElement(): HTMLElement | null {
+    const isShorts = /^\/shorts\//.test(this.deps.win.location.pathname);
+    if (isShorts) {
+      const shortsPlayer = this.deps.doc.querySelector(
+        SHORTS_PLAYER_SELECTOR,
+      ) as HTMLElement | null;
+      if (shortsPlayer) return shortsPlayer;
+    }
+    return (
+      this.deps.doc.getElementById("movie_player") ??
+      (this.deps.doc.querySelector(
+        SHORTS_PLAYER_SELECTOR,
+      ) as HTMLElement | null)
+    );
+  }
+
   private attachToPlayer(): void {
-    const player = this.deps.doc.getElementById("movie_player");
+    const player = this.resolvePlayerElement();
     if (!player) return;
 
     if (player !== this.player) {
@@ -466,11 +640,31 @@ export class YouTubeSubtitleController {
         position: "append" as const,
       };
       this.overlay = new SubtitleOverlay(initialTarget.parent, {
-        onTokenInspect: () => this.handleTokenInspect(),
+        onTokenInspect: () => {
+          this.deps.onLearningActivity?.();
+          this.handleTokenInspect();
+        },
         onInspectorClose: () => this.handleInspectorClose(),
-        onSpeak: (text, rate) => this.handleSpeak(text, rate),
-        onLookupWord: (token, cue) => this.handleLookupWord(token, cue),
-        onSaveVocab: (token, cue) => this.handleSaveVocab(token, cue),
+        onSpeak: (text, rate) => {
+          this.deps.onLearningActivity?.();
+          return this.handleSpeak(text, rate);
+        },
+        onLookupWord: (token, cue) => {
+          this.deps.onLearningActivity?.();
+          return this.handleLookupWord(token, cue);
+        },
+        onSaveVocab: (token, cue) => {
+          this.deps.onLearningActivity?.();
+          return this.handleSaveVocab(token, cue);
+        },
+        onSaveStudyCard: (card) => {
+          this.deps.onLearningActivity?.();
+          return this.handleSaveStudyCard(card);
+        },
+        onNextStudyCard: () => {
+          this.deps.onLearningActivity?.();
+          this.advanceStudyCard();
+        },
         onToggleEnabled: () =>
           this.updateAndEmitSettings({
             ...this.settings,
@@ -510,8 +704,20 @@ export class YouTubeSubtitleController {
     const video = player.querySelector("video") as HTMLVideoElement | null;
     if (video && video !== this.video) {
       this.video?.removeEventListener("timeupdate", this.onTimeUpdate);
+      this.video?.removeEventListener("seeked", this.onSeeked);
       this.video = video;
       this.video.addEventListener("timeupdate", this.onTimeUpdate);
+      this.video.addEventListener("seeked", this.onSeeked);
+    }
+
+    if (
+      this.pendingLiveObserverGen !== null &&
+      this.pendingLiveObserverGen === this.navGeneration &&
+      !this.liveObserver
+    ) {
+      const pendingGen = this.pendingLiveObserverGen;
+      this.pendingLiveObserverGen = null;
+      this.startLiveObserver(pendingGen);
     }
 
     this.syncMountPlacement();
@@ -522,7 +728,9 @@ export class YouTubeSubtitleController {
   private syncNativeCaptionVisibility(): void {
     if (!this.player) return;
     const shouldHide =
-      this.settings.enabled && this.settings.hideNativeCaptions;
+      this.settings.enabled &&
+      this.settings.hideNativeCaptions &&
+      this.hasRenderableSubtitles;
     this.player.classList.toggle(HIDE_CLASS, shouldHide);
   }
 
@@ -556,6 +764,59 @@ export class YouTubeSubtitleController {
     btn.style.opacity = this.settings.enabled ? "1" : "0.5";
   }
 
+  private applyEnrichedResponse(data: EnrichResponse): void {
+    for (const enriched of data.cues) {
+      this.enrichedIndices.add(enriched.index);
+      const pos = this.indexToPos.get(enriched.index);
+      if (pos !== undefined) {
+        this.cues[pos] = enriched;
+      }
+    }
+    this.overlay?.setOffline(false);
+    this.activeCueIndex = -1;
+    this.syncActiveCue();
+  }
+
+  private handleSeeked(): void {
+    this.syncActiveCue();
+    if (!this.video || this.cues.length === 0 || !this.currentVideoId) return;
+    const timeMs = Math.round(this.video.currentTime * 1000);
+    const idx = findActiveCue(this.cues, timeMs);
+    if (idx < 0 || this.enrichedIndices.has(this.cues[idx].index)) return;
+
+    const gen = this.navGeneration;
+    const videoId = this.currentVideoId;
+    const microBatch = this.cues
+      .slice(idx, Math.min(this.cues.length, idx + FIRST_ENRICH_WINDOW_SIZE))
+      .filter((cue) => !this.enrichedIndices.has(cue.index))
+      .map((cue) => ({
+        index: cue.index,
+        start_ms: cue.start_ms,
+        end_ms: cue.end_ms,
+        text_de: cue.text_de,
+        text_en: cue.text_en,
+        text_vi: cue.text_vi,
+        source_lang: cue.source_lang,
+      }));
+    if (microBatch.length === 0) return;
+
+    void this.deps
+      .sendMessage({
+        type: "ENRICH_CUES",
+        backendUrl: this.settings.backendUrl,
+        videoId,
+        videoTitle: this.getCleanVideoTitle(),
+        includeTranslations: true,
+        cues: microBatch,
+      })
+      .then((res) => {
+        if (this.destroyed || gen !== this.navGeneration) return;
+        if (res.ok) {
+          this.applyEnrichedResponse(res.data as EnrichResponse);
+        }
+      });
+  }
+
   private syncActiveCue(): void {
     if (!this.video || !this.overlay) return;
     const timeMs = Math.round(this.video.currentTime * 1000);
@@ -569,6 +830,8 @@ export class YouTubeSubtitleController {
   }
 
   private handleTokenInspect(): void {
+    if (this.isInspectingWord) return;
+    this.isInspectingWord = true;
     if (!this.settings.autoPauseOnLookup || !this.video) return;
     if (!this.video.paused) {
       this.pausedByExtension = true;
@@ -579,22 +842,108 @@ export class YouTubeSubtitleController {
   }
 
   private handleInspectorClose(): void {
+    this.isInspectingWord = false;
     if (!this.pausedByExtension || !this.video) return;
     this.pausedByExtension = false;
     void this.video.play();
   }
 
   private async handleSpeak(text: string, rate = 1.0): Promise<void> {
-    const response = await this.deps.sendMessage({
-      type: "SPEAK_TTS",
+    await speakGermanWithFallback(text, rate, {
+      sendMessage: this.deps.sendMessage,
       backendUrl: this.settings.backendUrl,
-      text,
-      rate,
+      playAudioBase64: this.deps.playAudioBase64,
     });
-    if (!response.ok) return;
-    const data = response.data as { audioBase64: string; mimeType: string };
-    const playFn = this.deps.playAudioBase64 ?? defaultPlayAudioBase64;
-    await playFn(data.audioBase64, data.mimeType);
+  }
+
+  private async handleSaveStudyCard(
+    card: HabitQuizCard,
+  ): Promise<{ already_saved: boolean }> {
+    const response = await this.deps.sendMessage({
+      type: "SAVE_VOCAB",
+      backendUrl: this.settings.backendUrl,
+      payload: {
+        lemma: card.lemma,
+        article: card.article,
+        plural: card.plural,
+        en: card.en,
+        vi: card.vi,
+        example_de: card.example_de,
+        example_en: card.example_en,
+        example_vi: card.example_vi,
+        stage_code: card.stage_code,
+      },
+    });
+    if (!response.ok) {
+      throw new Error(response.error);
+    }
+    const data = response.data as SaveVocabResponse;
+    return { already_saved: data.already_saved };
+  }
+
+  private advanceStudyCard(): void {
+    if (this.studyDeck.length === 0) {
+      this.studyDeck = buildOfflineQuizCards(6);
+      this.studyIndex = 0;
+    } else {
+      this.studyIndex = (this.studyIndex + 1) % this.studyDeck.length;
+    }
+    this.overlay?.setStudyMode(this.studyDeck[this.studyIndex]);
+  }
+
+  private clearNoSubsTimer(): void {
+    if (this.noSubsTimer !== null) {
+      clearTimeout(this.noSubsTimer);
+      this.noSubsTimer = null;
+    }
+  }
+
+  private scheduleNoSubsStudyMode(gen: number): void {
+    this.clearNoSubsTimer();
+    const delay = this.deps.noSubsDelayMs ?? DEFAULT_NO_SUBS_DELAY_MS;
+    this.noSubsTimer = setTimeout(() => {
+      this.noSubsTimer = null;
+      if (
+        this.destroyed ||
+        gen !== this.navGeneration ||
+        this.hasRenderableSubtitles ||
+        this.cues.length > 0
+      ) {
+        return;
+      }
+      void this.activateNoSubsStudyMode(gen);
+    }, delay);
+  }
+
+  private async activateNoSubsStudyMode(gen: number): Promise<void> {
+    let cards: HabitQuizCard[] = [];
+    try {
+      const res = await this.deps.sendMessage({
+        type: "FETCH_HABIT_QUIZ",
+        backendUrl: this.settings.backendUrl,
+        limit: 6,
+      });
+      if (res.ok) {
+        const data = res.data as HabitQuizResponse;
+        if (Array.isArray(data.cards) && data.cards.length > 0) {
+          cards = data.cards;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+    if (
+      this.destroyed ||
+      gen !== this.navGeneration ||
+      this.hasRenderableSubtitles ||
+      this.cues.length > 0
+    ) {
+      return;
+    }
+    this.studyDeck = cards.length > 0 ? cards : buildOfflineQuizCards(6);
+    this.studyIndex = 0;
+    this.syncNativeCaptionVisibility();
+    this.overlay?.setStudyMode(this.studyDeck[0]);
   }
 
   private async handleLookupWord(
@@ -640,9 +989,12 @@ export class YouTubeSubtitleController {
 
   private startLiveObserver(gen: number): void {
     this.stopLiveObserver();
+    if (!this.player) {
+      this.pendingLiveObserverGen = gen;
+      return;
+    }
     const target =
-      this.player?.querySelector(".ytp-caption-window-container") ??
-      this.player;
+      this.player.querySelector(".ytp-caption-window-container") ?? this.player;
     if (!target || typeof MutationObserver === "undefined") return;
 
     const debounceMs = this.deps.liveDebounceMs ?? 180;
@@ -663,8 +1015,17 @@ export class YouTubeSubtitleController {
           .map((el) => el.textContent?.trim() ?? "")
           .filter(Boolean);
         const liveText = normalizeLiveCaptionText(segments.join(" "));
-        if (!liveText || liveText === this.lastLiveText) return;
+        if (!liveText) {
+          if (this.lastLiveText) {
+            this.lastLiveText = "";
+            this.liveRequestSeq += 1;
+            this.overlay?.renderCue(null);
+          }
+          return;
+        }
+        if (liveText === this.lastLiveText) return;
         this.lastLiveText = liveText;
+        this.clearNoSubsTimer();
 
         const reqSeq = ++this.liveRequestSeq;
         const timeMs = Math.round((this.video?.currentTime ?? 0) * 1000);
@@ -677,6 +1038,10 @@ export class YouTubeSubtitleController {
           text_vi: "",
           source_lang: "auto",
         };
+        const fallbackLive = toFallbackEnriched([cue])[0];
+        this.hasRenderableSubtitles = true;
+        this.lastCue = fallbackLive;
+        this.syncNativeCaptionVisibility();
 
         void this.deps
           .sendMessage({
@@ -697,13 +1062,13 @@ export class YouTubeSubtitleController {
             }
             if (res.ok) {
               const data = res.data as EnrichResponse;
+              const enrichedLive = data.cues[0] ?? fallbackLive;
+              this.lastCue = enrichedLive;
               this.overlay?.setOffline(false);
-              this.overlay?.renderCue(
-                data.cues[0] ?? toFallbackEnriched([cue])[0],
-              );
+              this.overlay?.renderCue(enrichedLive);
             } else {
               this.overlay?.setOffline(Boolean(res.offline));
-              this.overlay?.renderCue(toFallbackEnriched([cue])[0]);
+              this.overlay?.renderCue(fallbackLive);
             }
           });
       }, debounceMs);

@@ -13,11 +13,40 @@ from typing import Any
 from app.services.gemini_client import GeminiClient
 
 _WORD_RE = re.compile(r"[A-Za-zÄÖÜäöüß]+")
-MAX_TTS_CHARS = 300
+MAX_TTS_CHARS = 1200
 
 
 def whisper_available() -> bool:
     return importlib.util.find_spec("faster_whisper") is not None
+
+
+class NoASREngineError(RuntimeError):
+    """Raised when audio transcription is requested but no ASR engine is available."""
+
+
+@functools.lru_cache(maxsize=1)
+def _load_whisper_model() -> Any:
+    from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+
+    return WhisperModel("small", device="cpu", compute_type="int8")
+
+
+_EXT_TO_MIME: dict[str, str] = {
+    ".webm": "audio/webm",
+    ".mp4": "audio/mp4",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+}
+
+
+def _detect_audio_mime(filename: str, content_type: str | None = None) -> str:
+    if content_type:
+        base = content_type.split(";", 1)[0].strip().lower()
+        if base in _EXT_TO_MIME.values():
+            return base
+    ext = Path(filename or "").suffix.lower()
+    return _EXT_TO_MIME.get(ext, "audio/webm")
 
 
 def _tokenize_words(text: str) -> list[str]:
@@ -128,29 +157,41 @@ def _score_word_pair(target: str, spoken: str) -> tuple[int, str, str, str]:
     )
 
 
-def _transcribe_audio(audio_bytes: bytes, filename: str) -> str | None:
+def _transcribe_audio(
+    audio_bytes: bytes,
+    filename: str,
+    content_type: str | None = None,
+) -> str | None:
     if not audio_bytes:
         return None
 
-    if whisper_available():
-        try:
-            from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+    has_whisper = whisper_available()
+    gemini = GeminiClient()
+    has_gemini = gemini.is_enabled()
 
+    if not has_whisper and not has_gemini:
+        raise NoASREngineError(
+            "No speech-to-text engine available. Use browser speech recognition, text fallback, or configure GEMINI_API_KEY."
+        )
+
+    if has_whisper:
+        try:
             suffix = Path(filename).suffix or ".webm"
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmp:
                 tmp.write(audio_bytes)
                 tmp.flush()
-                model = WhisperModel("small", device="cpu", compute_type="int8")
+                model = _load_whisper_model()
                 segments, _ = model.transcribe(tmp.name, language="de")
                 text = " ".join(seg.text.strip() for seg in segments).strip()
-                if text:
-                    return text
+                return text
         except Exception:
-            pass
+            if not has_gemini:
+                raise NoASREngineError(
+                    "Local speech-to-text failed and no fallback engine is configured. Set GEMINI_API_KEY or use browser speech recognition."
+                )
 
-    mime = "audio/wav" if filename.lower().endswith(".wav") else "audio/webm"
-    gemini = GeminiClient()
-    if gemini.is_enabled():
+    mime = _detect_audio_mime(filename, content_type)
+    if has_gemini:
         return gemini.transcribe_audio(audio_bytes, mime_type=mime)
 
     return None
@@ -161,6 +202,7 @@ def evaluate_pronunciation(
     spoken_text: str | None = None,
     audio_bytes: bytes | None = None,
     filename: str = "audio.webm",
+    content_type: str | None = None,
 ) -> dict[str, Any]:
     target_words = _tokenize_words(target_text)
     if not target_words:
@@ -168,7 +210,7 @@ def evaluate_pronunciation(
 
     transcript = spoken_text.strip() if spoken_text is not None else None
     if transcript is None and audio_bytes is not None:
-        transcript = _transcribe_audio(audio_bytes, filename) or ""
+        transcript = _transcribe_audio(audio_bytes, filename, content_type=content_type) or ""
     if transcript is None:
         transcript = ""
 
@@ -267,42 +309,64 @@ def evaluate_pronunciation(
     }
 
 
-@functools.lru_cache(maxsize=64)
-def _synthesize_cached(text: str, wpm: int) -> bytes:
+_LANG_VOICE_MAP: dict[str, str] = {
+    "de": "Anna",
+    "vi": "Linh",
+}
+
+
+@functools.lru_cache(maxsize=128)
+def _synthesize_cached(text: str, wpm: int, lang: str = "de") -> bytes:
     if shutil.which("say") is None:
         raise RuntimeError("macOS 'say' binary is unavailable on this host")
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("'ffmpeg' binary is unavailable on this host")
 
+    voice = _LANG_VOICE_MAP.get(lang, "Anna")
     with tempfile.TemporaryDirectory(prefix="dc_tts_") as tmpdir:
         aiff_path = str(Path(tmpdir) / "speech.aiff")
         wav_path = str(Path(tmpdir) / "speech.wav")
 
-        # Safe list-arg invocation; '--' prevents flag injection from text
-        subprocess.run(
-            ["say", "-v", "Anna", "-r", str(wpm), "-o", aiff_path, "--", text],
-            shell=False,
-            check=True,
-            timeout=15,
-            capture_output=True,
-        )
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", aiff_path, "-ac", "1", "-ar", "16000", wav_path],
-            shell=False,
-            check=True,
-            timeout=15,
-            capture_output=True,
-        )
-        return Path(wav_path).read_bytes()
+        try:
+            # Safe list-arg invocation; '--' prevents flag injection from text
+            try:
+                subprocess.run(
+                    ["say", "-v", voice, "-r", str(wpm), "-o", aiff_path, "--", text],
+                    shell=False,
+                    check=True,
+                    timeout=15,
+                    capture_output=True,
+                )
+            except (subprocess.CalledProcessError, OSError):
+                subprocess.run(
+                    ["say", "-r", str(wpm), "-o", aiff_path, "--", text],
+                    shell=False,
+                    check=True,
+                    timeout=15,
+                    capture_output=True,
+                )
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", aiff_path, "-ac", "1", "-ar", "16000", wav_path],
+                shell=False,
+                check=True,
+                timeout=15,
+                capture_output=True,
+            )
+            return Path(wav_path).read_bytes()
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+            raise RuntimeError(f"TTS synthesis unavailable: {exc}") from exc
 
 
-def synthesize_german_tts(text: str, rate: float = 1.0) -> bytes:
+def synthesize_german_tts(text: str, rate: float = 1.0, lang: str = "de") -> bytes:
     cleaned = (text or "").strip()
     if not cleaned:
         raise ValueError("TTS text must not be empty")
     if len(cleaned) > MAX_TTS_CHARS:
         raise ValueError(f"TTS text exceeds {MAX_TTS_CHARS} characters")
 
+    norm_lang = (lang or "de").strip().lower()
+    if norm_lang not in _LANG_VOICE_MAP:
+        norm_lang = "de"
     clamped_rate = max(0.5, min(2.0, float(rate)))
     wpm = int(round(175 * clamped_rate))
-    return _synthesize_cached(cleaned, wpm)
+    return _synthesize_cached(cleaned, wpm, norm_lang)

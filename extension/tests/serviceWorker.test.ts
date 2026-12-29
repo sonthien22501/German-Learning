@@ -79,7 +79,7 @@ describe("handleBackgroundMessage", () => {
     );
   });
 
-  it("chunks >40 ENRICH_CUES requests and caches responses for repeat lookups", async () => {
+  it("chunks >20 ENRICH_CUES requests and caches responses for repeat lookups", async () => {
     const cues = Array.from({ length: 45 }, (_, i) => makeCue(i));
     const fetchMock = vi.fn().mockImplementation(async (_url, init) => {
       const body = JSON.parse(String(init?.body ?? "{}"));
@@ -106,14 +106,75 @@ describe("handleBackgroundMessage", () => {
       expect(data.cues).toHaveLength(45);
       expect(data.gemini_enabled).toBe(true);
     }
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
 
     const second = await handleBackgroundMessage(
       { type: "ENRICH_CUES", videoId: "vid1", cues },
       fetchMock as unknown as typeof fetch,
     );
     expect(second.ok).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("returns partial ENRICH_CUES results when a later 20-cue batch times out", async () => {
+    const cues = Array.from({ length: 25 }, (_, i) => makeCue(i));
+    let enrichCalls = 0;
+    const fetchMock = vi.fn().mockImplementation(async (url, init) => {
+      if (String(url).includes("/api/health")) {
+        return new Response(JSON.stringify({ status: "ok" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      enrichCalls += 1;
+      if (enrichCalls === 1) {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        return new Response(
+          JSON.stringify({
+            video_id: body.video_id ?? null,
+            gemini_enabled: false,
+            cues: (body.cues as AlignedCue[]).map(makeEnriched),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      const abortErr = new DOMException(
+        "The operation was aborted.",
+        "AbortError",
+      );
+      throw abortErr;
+    });
+
+    const res = await handleBackgroundMessage(
+      { type: "ENRICH_CUES", videoId: "vid-partial", cues },
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const data = res.data as { cues: EnrichedCue[] };
+      expect(data.cues).toHaveLength(20);
+    }
+  });
+
+  it("does not mark AbortError timeout as offline when /api/health is reachable", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url) => {
+      if (String(url).includes("/api/health")) {
+        return new Response(JSON.stringify({ status: "ok" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new DOMException("The operation was aborted.", "AbortError");
+    });
+
+    const res = await handleBackgroundMessage(
+      { type: "ENRICH_CUES", cues: [makeCue(0)] },
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.offline).toBe(false);
+    }
   });
 
   it("returns offline: true when fetch rejects", async () => {
@@ -219,51 +280,103 @@ describe("handleBackgroundMessage", () => {
     expect(body.video_title).toBe("Morning Coffee in Berlin");
   });
 
-  it("handles LOOKUP_WORD by POSTing to /api/lookup and caching by lowercased word", async () => {
-    const lookupRes = {
-      word: "müde",
-      lemma: "müde",
-      pos: "adjective",
-      article: "",
+  it("handles LOOKUP_WORD with case-sensitive cache (Essen != essen)", async () => {
+    const nounRes = {
+      word: "Essen",
+      lemma: "Essen",
+      pos: "noun",
+      article: "das",
       plural: "",
-      en: "tired",
-      vi: "mệt mỏi",
-      note_en: "Used after sein.",
-      note_vi: "Dùng sau sein.",
+      en: "food",
+      vi: "đồ ăn",
+      note_en: "",
+      note_vi: "",
       source: "gemini",
     };
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(lookupRes), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
+    const verbRes = {
+      word: "essen",
+      lemma: "essen",
+      pos: "verb",
+      article: "",
+      plural: "",
+      en: "to eat",
+      vi: "ăn",
+      note_en: "",
+      note_vi: "",
+      source: "gemini",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(nounRes), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(verbRes), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
 
     const first = await handleBackgroundMessage(
       {
         type: "LOOKUP_WORD",
-        word: "Müde",
-        sentence_de: "Ich bin müde.",
-      } as never,
+        word: "Essen",
+        sentence_de: "Das Essen ist gut.",
+      },
       fetchMock as unknown as typeof fetch,
     );
-    expect(first).toEqual({ ok: true, data: lookupRes });
+    expect(first).toEqual({ ok: true, data: nounRes });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:8765/api/lookup",
-      expect.objectContaining({ method: "POST" }),
-    );
 
     const second = await handleBackgroundMessage(
       {
         type: "LOOKUP_WORD",
-        word: "müde",
-        sentence_de: "Du bist müde.",
-      } as never,
+        word: "essen",
+        sentence_de: "Ich will essen.",
+      },
       fetchMock as unknown as typeof fetch,
     );
-    expect(second).toEqual({ ok: true, data: lookupRes });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(second).toEqual({ ok: true, data: verbRes });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const third = await handleBackgroundMessage(
+      {
+        type: "LOOKUP_WORD",
+        word: "Essen",
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(third).toEqual({ ok: true, data: nounRes });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to offline survival pack on FETCH_HABIT_QUIZ and FETCH_WORDLIST when backend is down", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("ECONNREFUSED"));
+
+    const quizRes = await handleBackgroundMessage(
+      { type: "FETCH_HABIT_QUIZ", limit: 2 } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(quizRes.ok).toBe(true);
+    if (quizRes.ok) {
+      const data = quizRes.data as { cards: unknown[]; source: string };
+      expect(data.source).toBe("offline");
+      expect(data.cards).toHaveLength(2);
+    }
+
+    const listRes = await handleBackgroundMessage(
+      { type: "FETCH_WORDLIST", limit: 20 } as never,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(listRes.ok).toBe(true);
+    if (listRes.ok) {
+      const data = listRes.data as { words: unknown[]; source: string };
+      expect(data.source).toBe("offline");
+      expect(data.words.length).toBeGreaterThanOrEqual(20);
+    }
   });
 
   it("does not cache offline empty LOOKUP_WORD misses and retries on next call", async () => {
@@ -319,5 +432,152 @@ describe("handleBackgroundMessage", () => {
     );
     expect(third).toEqual({ ok: true, data: filledLocal });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("aligns FETCH_HABIT_QUIZ with backend habit_service JSON contract (article_mc + expected_answer + question_en + vocab_id)", async () => {
+    const backendPayload = {
+      items: [
+        {
+          id: "habit_1_surv_a1_kasse",
+          vocab_id: "surv_a1_kasse",
+          lemma: "Kasse",
+          article: "die",
+          plural: "die Kassen",
+          pos: "noun",
+          en: "checkout",
+          vi: "quầy thanh toán",
+          example_de: "Wo ist die Kasse?",
+          example_en: "Where is the checkout?",
+          example_vi: "Quầy thanh toán ở đâu?",
+          prompt_type: "article_mc",
+          question_en: "Which definite article goes with 'Kasse' (checkout)?",
+          question_vi: "Mạo từ xác định nào đi với 'Kasse' (quầy thanh toán)?",
+          prompt_de: "___ Kasse",
+          options: ["der", "die", "das", "den"],
+          expected_answer: "die",
+        },
+      ],
+      cards: [
+        {
+          id: "habit_1_surv_a1_kasse",
+          vocab_id: "surv_a1_kasse",
+          lemma: "Kasse",
+          article: "die",
+          plural: "die Kassen",
+          pos: "noun",
+          en: "checkout",
+          vi: "quầy thanh toán",
+          example_de: "Wo ist die Kasse?",
+          example_en: "Where is the checkout?",
+          example_vi: "Quầy thanh toán ở đâu?",
+          prompt_type: "article_mc",
+          question_en: "Which definite article goes with 'Kasse' (checkout)?",
+          question_vi: "Mạo từ xác định nào đi với 'Kasse' (quầy thanh toán)?",
+          prompt_de: "___ Kasse",
+          options: ["der", "die", "das", "den"],
+          expected_answer: "die",
+        },
+      ],
+      count: 1,
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(backendPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const res = await handleBackgroundMessage(
+      { type: "FETCH_HABIT_QUIZ", limit: 1 },
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const data = res.data as {
+        source: string;
+        cards: Array<{
+          vocab_id?: string;
+          prompt_type?: string;
+          correct_answer: string;
+          prompt: string;
+        }>;
+      };
+      expect(data.source).toBe("backend");
+      expect(data.cards).toHaveLength(1);
+      expect(data.cards[0].vocab_id).toBe("surv_a1_kasse");
+      expect(data.cards[0].prompt_type).toBe("article_mc");
+      expect(data.cards[0].correct_answer).toBe("die");
+      expect(data.cards[0].prompt).toBe(
+        "Which definite article goes with 'Kasse' (checkout)?",
+      );
+    }
+  });
+
+  it("preserves prompt_de, explanation_en, explanation_vi in FETCH_HABIT_QUIZ (#4) and omits stage_code on offline cards (#5)", async () => {
+    const backendPayload = {
+      cards: [
+        {
+          id: "habit_1_bahnhof",
+          vocab_id: "bahnhof",
+          lemma: "Bahnhof",
+          article: "der",
+          plural: "die Bahnhöfe",
+          en: "station",
+          vi: "nhà ga",
+          example_de: "Wir treffen uns vor dem Bahnhof.",
+          example_en: "We meet in front of the station.",
+          example_vi: "Chúng ta gặp nhau trước nhà ga.",
+          prompt_type: "chunk_mc",
+          question_en: "Fill the missing German word (station):",
+          prompt_de: "Wir treffen uns vor dem ___.",
+          explanation_en: "der Bahnhof — station.",
+          explanation_vi: "der Bahnhof — nhà ga.",
+          options: ["Bahnhof", "Termin", "Zeit", "Frage"],
+          expected_answer: "Bahnhof",
+        },
+      ],
+    };
+    const onlineFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(backendPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const onlineRes = await handleBackgroundMessage(
+      { type: "FETCH_HABIT_QUIZ", limit: 1 },
+      onlineFetch as unknown as typeof fetch,
+    );
+    expect(onlineRes.ok).toBe(true);
+    if (onlineRes.ok) {
+      const data = onlineRes.data as {
+        cards: Array<{
+          prompt_de?: string;
+          explanation_en?: string;
+          explanation_vi?: string;
+        }>;
+      };
+      expect(data.cards[0].prompt_de).toBe("Wir treffen uns vor dem ___.");
+      expect(data.cards[0].explanation_en).toBe("der Bahnhof — station.");
+      expect(data.cards[0].explanation_vi).toBe("der Bahnhof — nhà ga.");
+    }
+
+    const offlineFetch = vi
+      .fn()
+      .mockRejectedValue(new TypeError("ECONNREFUSED"));
+    const offlineRes = await handleBackgroundMessage(
+      { type: "FETCH_HABIT_QUIZ", limit: 2 },
+      offlineFetch as unknown as typeof fetch,
+    );
+    expect(offlineRes.ok).toBe(true);
+    if (offlineRes.ok) {
+      const data = offlineRes.data as {
+        cards: Array<{ stage_code?: string }>;
+      };
+      for (const card of data.cards) {
+        expect(card.stage_code).toBeUndefined();
+      }
+    }
   });
 });

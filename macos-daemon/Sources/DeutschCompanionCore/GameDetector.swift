@@ -39,6 +39,13 @@ public struct GameDetector: Sendable {
             return true
         }
 
+        if config.excludedFullscreenBundleIds.contains(normalizedBundle)
+            || normalizedBundle.contains("antigravity")
+            || normalizedName.contains("antigravity")
+        {
+            return false
+        }
+
         return snapshot.isFullscreen
     }
 }

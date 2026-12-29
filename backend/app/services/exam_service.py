@@ -9,8 +9,10 @@ from typing import Any
 
 from app.nlp.german_tagger import annotate_german_text
 from app.services.exercise_engine import (
+    _replace_prompt_chips,
     compute_question_hash,
     normalize_german_answer,
+    shuffle_sentence_options,
 )
 
 EXAM_CONFIG: dict[str, dict[str, Any]] = {
@@ -46,7 +48,12 @@ def _build_question_from_template(
     q_hash = compute_question_hash(
         row["concept_id"], row["exercise_type"], row["prompt_de"], row["expected_answer"]
     )
-    annotated = annotate_german_text(row["prompt_de"], conn=conn)["tokens"]
+    prompt_de = row["prompt_de"]
+    options = json.loads(row["options_json"] or "[]")
+    if row["exercise_type"] == "sentence_order" and len(options) > 1:
+        options = shuffle_sentence_options(options, expected_answer=row["expected_answer"])
+        prompt_de = _replace_prompt_chips(prompt_de, options)
+    annotated = annotate_german_text(prompt_de, conn=conn)["tokens"]
     return {
         "question_id": f"q_{idx + 1}_{uuid.uuid4().hex[:6]}",
         "question_hash": q_hash,
@@ -54,11 +61,11 @@ def _build_question_from_template(
         "concept_id": row["concept_id"],
         "vocab_id": row["vocab_id"],
         "exercise_type": row["exercise_type"],
-        "prompt_de": row["prompt_de"],
+        "prompt_de": prompt_de,
         "prompt_en": row["prompt_en"],
         "prompt_vi": row["prompt_vi"],
         "annotated_tokens": annotated,
-        "options": json.loads(row["options_json"] or "[]"),
+        "options": options,
         "expected_hint": row["expected_hint"] or "",
         "expected_answer": row["expected_answer"],
     }
@@ -78,9 +85,16 @@ def start_exam(conn: sqlite3.Connection, stage: str, mode: str) -> dict[str, Any
     rng = random.Random()
 
     stage_templates = list(
-        conn.execute("SELECT * FROM exercise_templates WHERE stage_code = ?", (stage,)).fetchall()
+        conn.execute(
+            "SELECT * FROM exercise_templates WHERE stage_code = ? AND exercise_type != 'speaking_repeat' AND prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'",
+            (stage,),
+        ).fetchall()
     )
-    all_templates = list(conn.execute("SELECT * FROM exercise_templates").fetchall())
+    all_templates = list(
+        conn.execute(
+            "SELECT * FROM exercise_templates WHERE exercise_type != 'speaking_repeat' AND prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'"
+        ).fetchall()
+    )
 
     selected: list[dict[str, Any]] = []
     seen_hashes: set[str] = set()

@@ -15,9 +15,19 @@ from pydantic import BaseModel, Field
 
 from app.db import get_connection, init_db, seed_database
 from app.nlp.german_tagger import annotate_german_text
+from app.services.encounter_service import (
+    list_encountered_words,
+    record_word_encounter,
+    record_word_encounters,
+)
 from app.services.exam_service import start_exam, submit_exam
 from app.services.exercise_engine import get_next_exercise, submit_exercise
 from app.services.gemini_client import GeminiClient
+from app.services.habit_service import (
+    complete_habit_quiz,
+    get_habit_quiz,
+    get_habit_wordlist,
+)
 from app.services.immersion_service import (
     get_immersion_digest,
     promote_immersion_words,
@@ -44,6 +54,7 @@ from app.services.pdf_ingestor import (
     ingest_book_batch,
 )
 from app.services.pronunciation import (
+    NoASREngineError,
     evaluate_pronunciation,
     synthesize_german_tts,
     whisper_available,
@@ -132,6 +143,15 @@ class SnoozeRequest(BaseModel):
     words_completed: int = Field(default=0, ge=0)
 
 
+class HabitCompleteRequest(BaseModel):
+    vocab_ids: list[str] = Field(default_factory=list)
+    correct_count: int = Field(default=0, ge=0, le=20)
+    source: str | None = None
+    host: str | None = None
+    completed_count: int | None = None
+    pass_minutes: int | None = None
+
+
 class SubtitleCueInput(BaseModel):
     index: int = 0
     start_ms: int = 0
@@ -153,6 +173,7 @@ class ImmersionPromoteRequest(BaseModel):
     words: list[dict[str, str]] | None = None
     top_n: int = Field(default=10, ge=1, le=50)
     stage_code: str | None = None
+    video_id: str | None = None
 
 
 class SaveVocabRequest(BaseModel):
@@ -171,6 +192,12 @@ class VocabExpandRequest(BaseModel):
     stage_code: str = "A1.1"
     topic: str = "Everyday life"
     count: int = Field(default=15, ge=1, le=20)
+
+
+class VocabEncounterRequest(BaseModel):
+    vocab_ids: list[str] = Field(default_factory=list)
+    words: list[dict[str, Any]] = Field(default_factory=list)
+    source: str = "learn"
 
 
 class TextbookIngestRequest(BaseModel):
@@ -236,6 +263,10 @@ class ResourceUpdateRequest(BaseModel):
     is_bookmarked: bool | None = None
 
 
+class UserPrefsUpdateRequest(BaseModel):
+    write_rep_target: int = Field(ge=0, le=50)
+
+
 @app.get("/api/health")
 def api_health() -> dict[str, Any]:
     with _open_db() as conn:
@@ -289,6 +320,7 @@ def api_stages() -> list[dict[str, Any]]:
 
 @app.get("/api/stages/{code}/curriculum")
 def api_stage_curriculum(code: str) -> dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).isoformat()
     with _open_db() as conn:
         stage_row = conn.execute("SELECT * FROM stages WHERE code = ?", (code,)).fetchone()
         if stage_row is None:
@@ -300,17 +332,75 @@ def api_stage_curriculum(code: str) -> dict[str, Any]:
             d = dict(c)
             d["examples"] = json.loads(d.pop("examples_json", "[]") or "[]")
             concepts.append(d)
-        vocab = [
-            dict(v)
-            for v in conn.execute(
-                "SELECT * FROM vocab_items WHERE stage_code = ? AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY lemma",
-                (code,),
-            ).fetchall()
-        ]
+        vocab_rows = conn.execute(
+            """
+            SELECT
+                v.*,
+                COALESCE(u.attempts, 0) AS attempts,
+                COALESCE(u.correct_count, 0) AS correct_count,
+                COALESCE(u.mastery_score, 0.0) AS mastery_score,
+                u.next_review_at AS next_review_at
+            FROM vocab_items v
+            LEFT JOIN user_vocab_mastery u ON u.vocab_id = v.id
+            WHERE v.stage_code = ?
+              AND (v.en NOT LIKE '[DE]%' AND v.vi NOT LIKE '[DE]%' AND trim(v.en) != '' AND trim(v.vi) != '')
+            ORDER BY
+                CASE
+                    WHEN u.next_review_at IS NOT NULL AND u.next_review_at <= ? THEN 0
+                    WHEN COALESCE(u.correct_count, 0) = 0 THEN 1
+                    ELSE 2
+                END ASC,
+                COALESCE(u.next_review_at, '') ASC,
+                v.lemma ASC
+            """,
+            (code, now_iso),
+        ).fetchall()
+        vocab: list[dict[str, Any]] = []
+        learned_vocab_count = 0
+        for row in vocab_rows:
+            item = dict(row)
+            correct_count = int(item.pop("correct_count", 0) or 0)
+            is_learned = correct_count > 0
+            if is_learned:
+                learned_vocab_count += 1
+            item["learned"] = is_learned
+            item["attempts"] = int(item.get("attempts") or 0)
+            item["mastery_score"] = float(item.get("mastery_score") or 0.0)
+            vocab.append(item)
         stage_dict = dict(stage_row)
         stage_dict["unlocked"] = bool(stage_dict["unlocked"])
         stage_dict["mastered"] = bool(stage_dict["mastered"])
+        stage_dict["learned_vocab_count"] = learned_vocab_count
         return {"stage": stage_dict, "concepts": concepts, "vocab": vocab}
+
+
+@app.get("/api/prefs")
+def api_get_prefs() -> dict[str, Any]:
+    with _open_db() as conn:
+        row = conn.execute("SELECT value FROM user_prefs WHERE key = 'write_rep_target'").fetchone()
+    try:
+        rep_target = int(row["value"]) if row is not None else 1
+    except (TypeError, ValueError):
+        rep_target = 1
+    return {"write_rep_target": max(0, min(50, rep_target))}
+
+
+@app.put("/api/prefs")
+def api_put_prefs(payload: UserPrefsUpdateRequest) -> dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _open_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_prefs (key, value, updated_at)
+            VALUES ('write_rep_target', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at
+            """,
+            (str(payload.write_rep_target), now_iso),
+        )
+        conn.commit()
+    return {"write_rep_target": payload.write_rep_target}
 
 
 @app.post("/api/annotate")
@@ -324,7 +414,7 @@ def api_lookup(payload: WordLookupRequest) -> dict[str, Any]:
     gemini = GeminiClient()
     with _open_db() as conn:
         try:
-            return lookup_word(
+            result = lookup_word(
                 conn,
                 word=payload.word,
                 sentence_de=payload.sentence_de,
@@ -332,6 +422,21 @@ def api_lookup(payload: WordLookupRequest) -> dict[str, Any]:
                 sentence_vi=payload.sentence_vi,
                 gemini=gemini,
             )
+            if (result.get("en") or "").strip() or (result.get("vi") or "").strip():
+                record_word_encounter(
+                    conn,
+                    lemma=result.get("lemma") or payload.word,
+                    article=result.get("article") or "",
+                    plural=result.get("plural") or "",
+                    pos=result.get("pos") or "",
+                    en=result.get("en") or "",
+                    vi=result.get("vi") or "",
+                    example_de=payload.sentence_de,
+                    example_en=payload.sentence_en,
+                    example_vi=payload.sentence_vi,
+                    source="lookup",
+                )
+            return result
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -373,6 +478,7 @@ def api_immersion_promote(payload: ImmersionPromoteRequest) -> dict[str, Any]:
                 words=payload.words,
                 top_n=payload.top_n,
                 stage_code=payload.stage_code,
+                video_id=payload.video_id or None,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -382,9 +488,52 @@ def api_immersion_promote(payload: ImmersionPromoteRequest) -> dict[str, Any]:
 def api_vocab_save(payload: SaveVocabRequest) -> dict[str, Any]:
     with _open_db() as conn:
         try:
-            return save_vocab_item(conn, payload.model_dump())
+            result = save_vocab_item(conn, payload.model_dump())
+            record_word_encounter(
+                conn,
+                vocab_id=result.get("vocab_id"),
+                lemma=result.get("lemma") or "",
+                article=result.get("article") or "",
+                plural=result.get("plural") or "",
+                stage_code=result.get("stage_code") or "A1.1",
+                en=result.get("en") or "",
+                vi=result.get("vi") or "",
+                example_de=result.get("example_de") or "",
+                example_en=result.get("example_en") or "",
+                example_vi=result.get("example_vi") or "",
+                source="saved",
+            )
+            return result
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/vocab/encounter")
+def api_vocab_encounter(payload: VocabEncounterRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        return record_word_encounters(
+            conn,
+            vocab_ids=payload.vocab_ids,
+            words=payload.words,
+            source=payload.source or "learn",
+        )
+
+
+@app.get("/api/vocab/encountered")
+def api_vocab_encountered(
+    search: str = Query(default=""),
+    filter_mode: str = Query(default="all", alias="filter"),
+    stage: str = Query(default=""),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return list_encountered_words(
+            conn,
+            search=search,
+            filter_mode=filter_mode,
+            stage=stage,
+            limit=limit,
+        )
 
 
 @app.post("/api/vocab/expand")
@@ -467,6 +616,7 @@ async def api_speaking_evaluate(request: Request) -> dict[str, Any]:
     spoken_text: str | None = None
     audio_bytes: bytes | None = None
     filename = "audio.webm"
+    audio_content_type: str | None = None
 
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -478,6 +628,7 @@ async def api_speaking_evaluate(request: Request) -> dict[str, Any]:
         if audio_field is not None and hasattr(audio_field, "read"):
             audio_bytes = await audio_field.read()
             filename = getattr(audio_field, "filename", None) or "audio.webm"
+            audio_content_type = getattr(audio_field, "content_type", None)
             if not audio_bytes and spoken_text is None:
                 raise HTTPException(status_code=400, detail="Uploaded audio file is empty")
     else:
@@ -495,18 +646,22 @@ async def api_speaking_evaluate(request: Request) -> dict[str, Any]:
             spoken_text=spoken_text,
             audio_bytes=audio_bytes,
             filename=filename,
+            content_type=audio_content_type,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except NoASREngineError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.get("/api/tts")
 def api_tts(
     text: str = Query(default=""),
     rate: float = Query(default=1.0),
+    lang: str = Query(default="de"),
 ) -> Response:
     try:
-        wav_bytes = synthesize_german_tts(text, rate=rate)
+        wav_bytes = synthesize_german_tts(text, rate=rate, lang=lang)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -517,16 +672,29 @@ def api_tts(
 @app.get("/api/daemon/ticker")
 def api_daemon_ticker() -> dict[str, Any]:
     with _open_db() as conn:
-        vocab_rows = conn.execute(
-            "SELECT * FROM vocab_items WHERE pos = 'noun' AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY stage_code, lemma"
-        ).fetchall()
-        if not vocab_rows:
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM vocab_items WHERE pos = 'noun' AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '')"
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row is not None else 0
+        if total == 0:
             raise HTTPException(status_code=404, detail="No vocabulary items available")
 
-        state = conn.execute("SELECT ticker_index FROM daemon_state WHERE id = 1").fetchone()
+        state = conn.execute(
+            "SELECT ticker_index, snoozed_until, words_completed_since_snooze FROM daemon_state WHERE id = 1"
+        ).fetchone()
         idx = int(state["ticker_index"]) if state is not None else 0
-        item = vocab_rows[idx % len(vocab_rows)]
-        next_idx = (idx + 1) % len(vocab_rows)
+        snoozed_until = state["snoozed_until"] if state is not None else None
+        words_completed_since_snooze = (
+            int(state["words_completed_since_snooze"] or 0) if state is not None else 0
+        )
+        offset = idx % total
+        item = conn.execute(
+            "SELECT * FROM vocab_items WHERE pos = 'noun' AND (en NOT LIKE '[DE]%' AND vi NOT LIKE '[DE]%' AND trim(en) != '' AND trim(vi) != '') ORDER BY stage_code, lemma LIMIT 1 OFFSET ?",
+            (offset,),
+        ).fetchone()
+        if item is None:
+            raise HTTPException(status_code=404, detail="No vocabulary items available")
+        next_idx = (idx + 1) % total
         conn.execute(
             "UPDATE daemon_state SET ticker_index = ?, updated_at = ? WHERE id = 1",
             (next_idx, datetime.now(timezone.utc).isoformat()),
@@ -558,21 +726,31 @@ def api_daemon_ticker() -> dict[str, Any]:
             "example_en": item["example_en"],
             "example_vi": item["example_vi"],
             "tip": tip_payload,
+            "snoozed_until": snoozed_until,
+            "words_completed_since_snooze": words_completed_since_snooze,
+            "required_snooze_words": REQUIRED_SNOOZE_WORDS,
         }
 
 
 @app.post("/api/daemon/snooze")
 def api_daemon_snooze(payload: SnoozeRequest) -> dict[str, Any]:
-    if payload.words_completed < REQUIRED_SNOOZE_WORDS:
-        return {
-            "snoozed_until": None,
-            "accepted": False,
-            "required_words": REQUIRED_SNOOZE_WORDS,
-        }
-
     now = datetime.now(timezone.utc)
-    snoozed_until = (now + timedelta(minutes=payload.minutes)).isoformat()
     with _open_db() as conn:
+        state_row = conn.execute(
+            "SELECT words_completed_since_snooze FROM daemon_state WHERE id = 1"
+        ).fetchone()
+        effective_completed = (
+            int(state_row["words_completed_since_snooze"] or 0) if state_row is not None else 0
+        )
+        if effective_completed < REQUIRED_SNOOZE_WORDS:
+            return {
+                "snoozed_until": None,
+                "accepted": False,
+                "words_completed": effective_completed,
+                "required_words": REQUIRED_SNOOZE_WORDS,
+            }
+
+        snoozed_until = (now + timedelta(minutes=payload.minutes)).isoformat()
         conn.execute(
             """
             UPDATE daemon_state
@@ -585,8 +763,40 @@ def api_daemon_snooze(payload: SnoozeRequest) -> dict[str, Any]:
     return {
         "snoozed_until": snoozed_until,
         "accepted": True,
+        "words_completed": effective_completed,
         "required_words": REQUIRED_SNOOZE_WORDS,
     }
+
+
+@app.get("/api/habit/quiz")
+def api_habit_quiz(
+    count: int | None = Query(default=None, ge=1, le=20),
+    limit: int | None = Query(default=None, ge=1, le=20),
+    stage: str | None = Query(default=None),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return get_habit_quiz(conn, count=limit or count or 3, stage=stage or None)
+
+
+@app.post("/api/habit/complete")
+def api_habit_complete(payload: HabitCompleteRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        return complete_habit_quiz(
+            conn,
+            vocab_ids=payload.vocab_ids,
+            correct_count=payload.correct_count,
+            required_snooze_words=REQUIRED_SNOOZE_WORDS,
+            source=payload.host or payload.source or "habit",
+        )
+
+
+@app.get("/api/habit/wordlist")
+def api_habit_wordlist(
+    limit: int = Query(default=80, ge=1, le=200),
+    stage: str | None = Query(default=None),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return get_habit_wordlist(conn, limit=limit, stage=stage or None)
 
 
 @app.get("/api/stats")

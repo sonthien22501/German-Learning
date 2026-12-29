@@ -7,16 +7,19 @@ describe("manifest.json", () => {
   const manifestPath = resolve(__dirname, "../manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
 
-  it("declares valid Manifest V3 configuration for YouTube and Local Brain", () => {
+  it("declares valid Manifest V3 configuration for YouTube, web pages, and Local Brain", () => {
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.permissions).toContain("storage");
-    expect(manifest.host_permissions).toContain("https://www.youtube.com/*");
     expect(manifest.host_permissions).toContain("http://127.0.0.1:8765/*");
     expect(manifest.background?.service_worker).toBe("background.js");
     expect(manifest.action?.default_popup).toBe("popup.html");
     expect(manifest.content_scripts?.[0]?.js).toContain("content.js");
-    expect(manifest.content_scripts?.[0]?.matches).toContain(
-      "https://www.youtube.com/*",
+    expect(manifest.content_scripts?.[0]?.matches).toContain("<all_urls>");
+    expect(manifest.content_scripts?.[0]?.exclude_matches).toContain(
+      "http://127.0.0.1:8765/*",
+    );
+    expect(manifest.content_scripts?.[0]?.exclude_matches).toContain(
+      "http://localhost:8765/*",
     );
   });
 });

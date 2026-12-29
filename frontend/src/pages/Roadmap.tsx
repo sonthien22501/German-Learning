@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Lock, Unlock } from "lucide-react";
 import { getCurriculum, getStages } from "../api/client";
 import type { CurriculumResponse, StageSummary } from "../types";
@@ -24,6 +24,8 @@ export function Roadmap({
   const [expandedCode, setExpandedCode] = useState<string | null>(null);
   const [curriculum, setCurriculum] = useState<CurriculumResponse | null>(null);
   const [curriculumLoading, setCurriculumLoading] = useState(false);
+  const [curriculumError, setCurriculumError] = useState<string | null>(null);
+  const curriculumSeqRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,21 +52,30 @@ export function Roadmap({
 
   async function toggleCurriculum(code: string) {
     if (expandedCode === code) {
+      curriculumSeqRef.current += 1;
       setExpandedCode(null);
+      setCurriculumError(null);
+      setCurriculumLoading(false);
       return;
     }
+    const seq = ++curriculumSeqRef.current;
     setExpandedCode(code);
     setCurriculumLoading(true);
     setCurriculum(null);
+    setCurriculumError(null);
     try {
       const data = await getCurriculum(code);
+      if (seq !== curriculumSeqRef.current) return;
       setCurriculum(data);
     } catch (err) {
-      setError(
+      if (seq !== curriculumSeqRef.current) return;
+      setCurriculumError(
         err instanceof Error ? err.message : "Could not load curriculum.",
       );
     } finally {
-      setCurriculumLoading(false);
+      if (seq === curriculumSeqRef.current) {
+        setCurriculumLoading(false);
+      }
     }
   }
 
@@ -224,6 +235,14 @@ export function Roadmap({
                       style={{ color: "var(--muted)" }}
                     >
                       Loading syllabus...
+                    </p>
+                  )}
+                  {!curriculumLoading && curriculumError && (
+                    <p
+                      role="alert"
+                      className="status-err m-0 rounded-md border px-3 py-2 text-type-sm"
+                    >
+                      {curriculumError}
                     </p>
                   )}
                   {!curriculumLoading &&

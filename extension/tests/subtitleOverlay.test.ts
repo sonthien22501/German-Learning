@@ -467,6 +467,48 @@ describe("SubtitleOverlay", () => {
     overlay.destroy();
   });
 
+  it("shows Translating to German... only when translation_source is pending, not translation_unavailable", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const host = parent.firstElementChild as HTMLElement;
+    const root = host.shadowRoot!;
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "",
+        text_en: "Testing Japanese food",
+        text_vi: "",
+        translation_source: "pending",
+        tokens: [],
+      }),
+    );
+    expect(root.querySelector(".dc-card")?.textContent ?? "").toContain(
+      "Translating to German...",
+    );
+
+    overlay.renderCue(
+      makeCue({
+        text_de: "",
+        text_en: "Testing Japanese food",
+        text_vi: "",
+        translation_source: "translation_unavailable",
+        tokens: [],
+      }),
+    );
+    const unavailableText = root.querySelector(".dc-card")?.textContent ?? "";
+    expect(unavailableText).not.toContain("Translating");
+    expect(root.querySelector(".dc-line-en")?.textContent).toBe(
+      "Testing Japanese food",
+    );
+
+    overlay.destroy();
+  });
+
   it("uses explicit px font sizes with zero rem units and supports xl + A−/A+ step buttons", () => {
     const onStepFontSize = vi.fn();
     const overlay = new SubtitleOverlay(parent, {
@@ -794,6 +836,170 @@ describe("SubtitleOverlay", () => {
     const punct = root.querySelector(".dc-token-punct");
     expect(punct).not.toBeNull();
     expect(punct?.textContent).toBe(",");
+
+    overlay.destroy();
+  });
+
+  it("renders No-Captions Active Study Mode with Listen, Test Me inline quiz, Save, and Next Card", async () => {
+    const onSpeak = vi.fn().mockResolvedValue(undefined);
+    const onSaveStudyCard = vi.fn().mockResolvedValue({ already_saved: false });
+    const onNextStudyCard = vi.fn();
+
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak,
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+      onSaveStudyCard,
+      onNextStudyCard,
+    });
+    const root = (parent.firstElementChild as HTMLElement).shadowRoot!;
+
+    overlay.setStudyMode({
+      id: "study-1",
+      lemma: "Termin",
+      article: "der",
+      plural: "die Termine",
+      en: "appointment",
+      vi: "lịch hẹn",
+      example_de: "Ich habe morgen einen Termin.",
+      example_en: "I have an appointment tomorrow.",
+      example_vi: "Ngày mai tôi có lịch hẹn.",
+      prompt: 'What does "der Termin" mean?',
+      options: ["appointment", "key", "bill", "work"],
+      correct_answer: "appointment",
+    });
+
+    expect(root.textContent).toContain(
+      "No captions on this video — Daily German Micro-Card",
+    );
+    expect(root.textContent).toContain("Termin");
+    expect(root.textContent).toContain("lịch hẹn");
+
+    (root.querySelector(".dc-study-listen") as HTMLButtonElement).click();
+    expect(onSpeak).toHaveBeenCalledWith("der Termin", 1.0);
+
+    // Toggle inline Test Me 4-option check
+    (root.querySelector(".dc-study-test") as HTMLButtonElement).click();
+    const opts = Array.from(
+      root.querySelectorAll(".dc-study-option"),
+    ) as HTMLButtonElement[];
+    expect(opts).toHaveLength(4);
+
+    // Wrong option shows feedback
+    const wrongBtn = opts.find((b) => b.textContent === "bill")!;
+    wrongBtn.click();
+    expect(root.querySelector(".dc-study-feedback")?.textContent).toContain(
+      "Try again",
+    );
+
+    // Right option confirms answer
+    const rightBtn = opts.find((b) => b.textContent === "appointment")!;
+    rightBtn.click();
+    expect(root.querySelector(".dc-study-feedback")?.textContent).toContain(
+      "Correct",
+    );
+
+    (root.querySelector(".dc-study-save") as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(onSaveStudyCard).toHaveBeenCalledTimes(1);
+
+    (root.querySelector(".dc-study-next") as HTMLButtonElement).click();
+    expect(onNextStudyCard).toHaveBeenCalledTimes(1);
+
+    overlay.destroy();
+  });
+
+  it("hides tested fields and renders prompt + prompt_de above options when Test Me is open (#4)", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const root = (parent.firstElementChild as HTMLElement).shadowRoot!;
+
+    // meaning_mc (and offline cards without prompt_type): hide en/vi while quiz open
+    overlay.setStudyMode({
+      id: "study-meaning",
+      lemma: "Termin",
+      article: "der",
+      plural: "die Termine",
+      en: "appointment",
+      vi: "lịch hẹn",
+      example_de: "Ich habe morgen einen Termin.",
+      example_en: "I have an appointment tomorrow.",
+      example_vi: "Ngày mai tôi có lịch hẹn.",
+      prompt: 'What does "der Termin" mean?',
+      options: ["appointment", "key", "bill", "work"],
+      correct_answer: "appointment",
+    });
+
+    (root.querySelector(".dc-study-test") as HTMLButtonElement).click();
+    expect(root.querySelector(".dc-study-meanings")).toBeNull();
+    expect(root.querySelector(".dc-study-quiz")?.textContent).toContain(
+      'What does "der Termin" mean?',
+    );
+
+    // chunk_mc: hide lemma/article/example_de and show prompt + prompt_de until answered
+    overlay.setStudyMode({
+      id: "study-chunk",
+      prompt_type: "chunk_mc",
+      lemma: "Bahnhof",
+      article: "der",
+      plural: "die Bahnhöfe",
+      en: "station",
+      vi: "nhà ga",
+      example_de: "Wir treffen uns vor dem Bahnhof.",
+      example_en: "We meet in front of the station.",
+      example_vi: "Chúng ta gặp nhau trước nhà ga.",
+      prompt: "Fill the missing German word (station):",
+      prompt_de: "Wir treffen uns vor dem ___.",
+      options: ["Bahnhof", "Termin", "Frage", "Zeit"],
+      correct_answer: "Bahnhof",
+    });
+    (root.querySelector(".dc-study-test") as HTMLButtonElement).click();
+    expect(root.querySelector(".dc-study-lemma")).toBeNull();
+    expect(root.querySelector(".dc-study-card > .dc-study-example")).toBeNull();
+    expect(root.querySelector(".dc-study-quiz")?.textContent).toContain(
+      "Wir treffen uns vor dem ___.",
+    );
+
+    // Answering chunk_mc reveals lemma + full example
+    const opts = Array.from(
+      root.querySelectorAll(".dc-study-option"),
+    ) as HTMLButtonElement[];
+    opts.find((b) => b.textContent === "Bahnhof")!.click();
+    expect(root.querySelector(".dc-study-lemma")?.textContent).toBe("Bahnhof");
+    expect(
+      root.querySelector(".dc-study-card > .dc-study-example")?.textContent,
+    ).toBe("Wir treffen uns vor dem Bahnhof.");
+
+    // article_mc: hide article badge and listen button until answered
+    overlay.setStudyMode({
+      id: "study-art",
+      prompt_type: "article_mc",
+      lemma: "Kasse",
+      article: "die",
+      plural: "die Kassen",
+      en: "checkout",
+      vi: "quầy thanh toán",
+      example_de: "Wo ist die Kasse?",
+      example_en: "Where is the checkout?",
+      example_vi: "Quầy thanh toán ở đâu?",
+      prompt: "Which definite article goes with 'Kasse' (checkout)?",
+      prompt_de: "___ Kasse",
+      options: ["der", "die", "das", "den"],
+      correct_answer: "die",
+    });
+    (root.querySelector(".dc-study-test") as HTMLButtonElement).click();
+    expect(root.querySelector(".dc-popover-art")).toBeNull();
+    expect(root.querySelector(".dc-study-listen")).toBeNull();
+    expect(root.querySelector(".dc-study-quiz")?.textContent).toContain(
+      "___ Kasse",
+    );
 
     overlay.destroy();
   });

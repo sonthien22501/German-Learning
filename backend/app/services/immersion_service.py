@@ -279,6 +279,7 @@ def promote_immersion_words(
     words: list[dict[str, str]] | None = None,
     top_n: int = 10,
     stage_code: str | None = None,
+    video_id: str | None = None,
 ) -> dict[str, Any]:
     targets: list[dict[str, Any]] = []
     if words:
@@ -329,7 +330,7 @@ def promote_immersion_words(
                 )
     else:
         safe_top = max(1, top_n)
-        digest = get_immersion_digest(conn, limit=safe_top)
+        digest = get_immersion_digest(conn, limit=safe_top, video_id=video_id or None)
         unsaved = [w for w in digest["words"] if not w["already_saved"]][:safe_top]
         for w in unsaved:
             targets.append(

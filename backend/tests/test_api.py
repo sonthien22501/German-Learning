@@ -131,7 +131,7 @@ def test_all_13_api_endpoints_end_to_end(tmp_path: Path, monkeypatch) -> None:
 
         # 10. GET /api/tts (validation + WAV response)
         assert client.get("/api/tts?text=").status_code == 400
-        assert client.get("/api/tts", params={"text": "x" * 301}).status_code == 400
+        assert client.get("/api/tts", params={"text": "x" * 1201}).status_code == 400
         if shutil.which("say") and shutil.which("ffmpeg"):
             r_tts = client.get("/api/tts", params={"text": "Guten Tag", "rate": "1.0"})
             assert r_tts.status_code == 200
@@ -144,13 +144,37 @@ def test_all_13_api_endpoints_end_to_end(tmp_path: Path, monkeypatch) -> None:
         assert t1["lemma"] and t1["vi"] and t1["en"]
         assert t1["vocab_id"] != t2["vocab_id"]
 
-        # 12. POST /api/daemon/snooze gate
+        # 12. POST /api/daemon/snooze gate (server-side authoritative count)
         s_reject = client.post("/api/daemon/snooze", json={"minutes": 30, "words_completed": 2})
         assert s_reject.status_code == 200
         sr = s_reject.json()
         assert sr["accepted"] is False
         assert sr["required_words"] == 3
         assert sr["snoozed_until"] is None
+
+        # Complete 2 more real exercises so daemon_state.words_completed_since_snooze reaches 3
+        for _ in range(2):
+            ex_i = client.get(
+                "/api/exercises/next?stage=A1.1&mode=practice&types=article_gender"
+            ).json()
+            with get_connection(db_path) as conn:
+                exp_i = conn.execute(
+                    "SELECT expected_answer FROM exercise_history WHERE exercise_id = ?",
+                    (ex_i["exercise_id"],),
+                ).fetchone()["expected_answer"]
+            assert (
+                client.post(
+                    "/api/exercises/submit",
+                    json={
+                        "exercise_id": ex_i["exercise_id"],
+                        "question_hash": ex_i["question_hash"],
+                        "concept_id": ex_i["concept_id"],
+                        "vocab_id": ex_i.get("vocab_id"),
+                        "answer": exp_i,
+                    },
+                ).json()["correct"]
+                is True
+            )
 
         s_accept = client.post("/api/daemon/snooze", json={"minutes": 30, "words_completed": 3})
         assert s_accept.status_code == 200

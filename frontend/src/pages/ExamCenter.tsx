@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Award, CheckCircle2, XCircle } from "lucide-react";
+import { Award, CheckCircle2, Delete, RotateCcw, XCircle } from "lucide-react";
 import { startExam, submitExam } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
 import { UmlautBar } from "../components/UmlautBar";
@@ -70,27 +70,54 @@ export function ExamCenter({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const examSeqRef = useRef(0);
 
   const activeModeCfg = MODES.find((m) => m.mode === mode) ?? MODES[0];
 
+  function isFreeTextQuestion(
+    q: ExamStartResponse["questions"][number],
+  ): boolean {
+    const hasChoices =
+      q.options.length > 0 &&
+      (q.exercise_type === "article_gender" ||
+        q.exercise_type === "grammar_cloze");
+    const isOrderMode =
+      q.exercise_type === "sentence_order" && q.options.length > 0;
+    return !hasChoices && !isOrderMode;
+  }
+
   async function handleStart() {
+    if (loading || submitting) return;
+    const seq = ++examSeqRef.current;
     setLoading(true);
     setError(null);
     setResult(null);
     setAnswers({});
+    setFocusedQuestionId(null);
     try {
       const started = await startExam(activeStage, mode);
+      if (seq !== examSeqRef.current) return;
       setExam(started);
-      setFocusedQuestionId(started.questions[0]?.question_id ?? null);
+      const firstTextQ = started.questions.find(isFreeTextQuestion);
+      setFocusedQuestionId(firstTextQ?.question_id ?? null);
     } catch (err) {
+      if (seq !== examSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Could not start exam.");
     } finally {
-      setLoading(false);
+      if (seq === examSeqRef.current) {
+        setLoading(false);
+      }
     }
   }
 
   async function handleSubmit() {
-    if (!exam) return;
+    if (!exam || submitting || loading) return;
+    const currentAnswered = exam.questions.filter((q) =>
+      (answers[q.question_id] ?? "").trim(),
+    ).length;
+    if (currentAnswered === 0) return;
+
+    const seq = ++examSeqRef.current;
     setSubmitting(true);
     setError(null);
     try {
@@ -99,25 +126,33 @@ export function ExamCenter({
         answer: (answers[q.question_id] ?? "").trim(),
       }));
       const res = await submitExam(exam.exam_id, payload);
+      if (seq !== examSeqRef.current) return;
       setResult(res);
       if (res.passed && res.unlocked_next_stage) {
         onStageUnlocked?.(res.unlocked_next_stage);
       }
     } catch (err) {
+      if (seq !== examSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Could not submit exam.");
     } finally {
-      setSubmitting(false);
+      if (seq === examSeqRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
+  const focusedQuestion = exam?.questions.find(
+    (q) => q.question_id === focusedQuestionId,
+  );
+  const canInsertUmlaut = Boolean(
+    focusedQuestion && isFreeTextQuestion(focusedQuestion),
+  );
+
   function insertUmlaut(char: string) {
-    if (!focusedQuestionId) return;
+    if (!focusedQuestionId || !canInsertUmlaut) return;
     const input = inputRefs.current[focusedQuestionId];
+    if (!input) return;
     const current = answers[focusedQuestionId] ?? "";
-    if (!input) {
-      setAnswers((prev) => ({ ...prev, [focusedQuestionId]: current + char }));
-      return;
-    }
     const start = input.selectionStart ?? current.length;
     const end = input.selectionEnd ?? current.length;
     const next = current.slice(0, start) + char + current.slice(end);
@@ -128,6 +163,7 @@ export function ExamCenter({
     });
   }
 
+  const isBusy = loading || submitting;
   const answeredCount = exam
     ? exam.questions.filter((q) => (answers[q.question_id] ?? "").trim()).length
     : 0;
@@ -159,12 +195,13 @@ export function ExamCenter({
             <select
               id="exam-stage"
               value={activeStage}
+              disabled={isBusy}
               onChange={(e) => {
                 onStageChange(e.target.value);
                 setExam(null);
                 setResult(null);
               }}
-              className="min-h-11 cursor-pointer rounded-md border px-3 text-type-sm font-medium"
+              className="min-h-11 cursor-pointer rounded-md border px-3 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
               style={{
                 backgroundColor: "var(--surface)",
                 borderColor: "var(--border-strong)",
@@ -188,9 +225,10 @@ export function ExamCenter({
               const active = mode === item.mode;
               return (
                 <button
-                  className={`ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium ${active ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
+                  className={`ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${active ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
                   key={item.mode}
                   type="button"
+                  disabled={isBusy}
                   onClick={() => {
                     setMode(item.mode);
                     setExam(null);
@@ -209,7 +247,7 @@ export function ExamCenter({
           className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           type="button"
           onClick={() => void handleStart()}
-          disabled={loading}
+          disabled={isBusy}
         >
           {loading ? "Starting..." : activeModeCfg.startLabel}
         </button>
@@ -313,7 +351,10 @@ export function ExamCenter({
               Answered {answeredCount}/{exam.questions.length} · Pass threshold{" "}
               {exam.pass_threshold}%
             </p>
-            <UmlautBar onInsert={insertUmlaut} />
+            <UmlautBar
+              onInsert={insertUmlaut}
+              disabled={!canInsertUmlaut || isBusy}
+            />
           </div>
 
           <div
@@ -329,6 +370,8 @@ export function ExamCenter({
                 q.options.length > 0 &&
                 (q.exercise_type === "article_gender" ||
                   q.exercise_type === "grammar_cloze");
+              const isOrderMode =
+                q.exercise_type === "sentence_order" && q.options.length > 0;
 
               return (
                 <div
@@ -409,35 +452,106 @@ export function ExamCenter({
                       })}
                     </div>
                   ) : (
-                    <div>
-                      <label
-                        htmlFor={`exam-q-${q.question_id}`}
-                        className="sr-only"
-                      >
-                        Answer for question {idx + 1}
-                      </label>
-                      <input
-                        ref={(el) => {
-                          inputRefs.current[q.question_id] = el;
-                        }}
-                        id={`exam-q-${q.question_id}`}
-                        type="text"
-                        value={currentVal}
-                        onFocus={() => setFocusedQuestionId(q.question_id)}
-                        onChange={(e) =>
-                          setAnswers((prev) => ({
-                            ...prev,
-                            [q.question_id]: e.target.value,
-                          }))
-                        }
-                        placeholder="Type your answer..."
-                        className="w-full rounded-md border px-3 py-2.5 text-type-body"
-                        style={{
-                          backgroundColor: "var(--surface)",
-                          borderColor: "var(--border-strong)",
-                          color: "var(--text)",
-                        }}
-                      />
+                    <div className="space-y-3">
+                      {isOrderMode && (
+                        <div
+                          className="flex flex-wrap gap-2"
+                          role="group"
+                          aria-label={`Word chips for question ${idx + 1}`}
+                        >
+                          {q.options.map((word, wordIdx) => (
+                            <button
+                              className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                              key={`${word}-${wordIdx}`}
+                              type="button"
+                              onClick={() =>
+                                setAnswers((prev) => {
+                                  const existing = (
+                                    prev[q.question_id] ?? ""
+                                  ).trim();
+                                  return {
+                                    ...prev,
+                                    [q.question_id]: existing
+                                      ? `${existing} ${word}`
+                                      : word,
+                                  };
+                                })
+                              }
+                            >
+                              {word}
+                            </button>
+                          ))}
+                          <button
+                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                            type="button"
+                            onClick={() =>
+                              setAnswers((prev) => {
+                                const parts = (prev[q.question_id] ?? "")
+                                  .trim()
+                                  .split(/\s+/)
+                                  .filter(Boolean);
+                                parts.pop();
+                                return {
+                                  ...prev,
+                                  [q.question_id]: parts.join(" "),
+                                };
+                              })
+                            }
+                          >
+                            <Delete className="h-4 w-4" aria-hidden="true" />
+                            <span>Backspace</span>
+                          </button>
+                          <button
+                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                            type="button"
+                            onClick={() =>
+                              setAnswers((prev) => ({
+                                ...prev,
+                                [q.question_id]: "",
+                              }))
+                            }
+                          >
+                            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                            <span>Clear</span>
+                          </button>
+                        </div>
+                      )}
+                      <div>
+                        <label
+                          htmlFor={`exam-q-${q.question_id}`}
+                          className="sr-only"
+                        >
+                          Answer for question {idx + 1}
+                        </label>
+                        <input
+                          ref={(el) => {
+                            inputRefs.current[q.question_id] = el;
+                          }}
+                          id={`exam-q-${q.question_id}`}
+                          type="text"
+                          value={currentVal}
+                          onFocus={() => {
+                            if (!isOrderMode) {
+                              setFocusedQuestionId(q.question_id);
+                            } else {
+                              setFocusedQuestionId(null);
+                            }
+                          }}
+                          onChange={(e) =>
+                            setAnswers((prev) => ({
+                              ...prev,
+                              [q.question_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Type your answer..."
+                          className="w-full rounded-md border px-3 py-2.5 text-type-body"
+                          style={{
+                            backgroundColor: "var(--surface)",
+                            borderColor: "var(--border-strong)",
+                            color: "var(--text)",
+                          }}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -450,10 +564,15 @@ export function ExamCenter({
               className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-6 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={submitting}
+              disabled={isBusy || answeredCount === 0}
             >
               {submitting ? "Grading..." : "Submit exam"}
             </button>
+            {answeredCount === 0 && (
+              <p className="text-type-sm m-0" style={{ color: "var(--muted)" }}>
+                Answer at least 1 question before submitting
+              </p>
+            )}
           </div>
         </div>
       )}

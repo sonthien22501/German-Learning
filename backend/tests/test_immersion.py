@@ -42,28 +42,28 @@ def test_record_immersion_cues_mines_nouns_across_videos_and_skips_non_nouns(
         seed_database(conn)
         cues_v1 = [
             {
-                "text_de": "Das Krankenhaus liegt neben der Bäckerei.",
-                "text_en": "The hospital is next to the bakery.",
-                "text_vi": "Bệnh viện nằm cạnh tiệm bánh.",
+                "text_de": "Der Ausgang liegt neben der Brücke.",
+                "text_en": "The exit is next to the bridge.",
+                "text_vi": "Lối ra nằm cạnh cây cầu.",
                 "tokens": [
-                    {"text": "Das", "is_noun": False, "lemma": "das", "article": None},
+                    {"text": "Der", "is_noun": False, "lemma": "der", "article": None},
                     {
-                        "text": "Krankenhaus",
+                        "text": "Ausgang",
                         "is_noun": True,
-                        "lemma": "Krankenhaus",
-                        "article": "das",
-                        "plural": "Krankenhäuser",
-                        "en": "hospital",
-                        "vi": "bệnh viện",
+                        "lemma": "Ausgang",
+                        "article": "der",
+                        "plural": "Ausgänge",
+                        "en": "exit",
+                        "vi": "lối ra",
                     },
                     {
-                        "text": "Bäckerei",
+                        "text": "Brücke",
                         "is_noun": True,
-                        "lemma": "Bäckerei",
+                        "lemma": "Brücke",
                         "article": "die",
-                        "plural": "Bäckereien",
-                        "en": "bakery",
-                        "vi": "tiệm bánh",
+                        "plural": "Brücken",
+                        "en": "bridge",
+                        "vi": "cây cầu",
                     },
                     {"text": "neben", "is_noun": False, "lemma": "neben", "article": None},
                 ],
@@ -72,21 +72,21 @@ def test_record_immersion_cues_mines_nouns_across_videos_and_skips_non_nouns(
         recorded_1 = record_immersion_cues(conn, "vid_1", "Morning Routine in Berlin", cues_v1)
         assert recorded_1 == 2
 
-        # Second video repeats Krankenhaus (lowercase lemma variant should merge!)
+        # Second video repeats Ausgang (lowercase lemma variant should merge!)
         cues_v2 = [
             {
-                "text_de": "Das Krankenhaus ist groß.",
-                "text_en": "The hospital is big.",
-                "text_vi": "Bệnh viện lớn.",
+                "text_de": "Der Ausgang ist groß.",
+                "text_en": "The exit is big.",
+                "text_vi": "Lối ra lớn.",
                 "tokens": [
                     {
-                        "text": "Krankenhaus",
+                        "text": "Ausgang",
                         "is_noun": True,
-                        "lemma": "krankenhaus",
-                        "article": "das",
-                        "plural": "Krankenhäuser",
-                        "en": "hospital",
-                        "vi": "bệnh viện",
+                        "lemma": "ausgang",
+                        "article": "der",
+                        "plural": "Ausgänge",
+                        "en": "exit",
+                        "vi": "lối ra",
                     },
                 ],
             }
@@ -101,17 +101,17 @@ def test_record_immersion_cues_mines_nouns_across_videos_and_skips_non_nouns(
         assert digest["total_videos"] == 2
         assert digest["total_mined_words"] == 2
         assert digest["saved_count"] == 0
-        # Krankenhaus appears in 2 distinct videos so ranks above Bäckerei (1 video)
-        assert digest["words"][0]["lemma"].lower() == "krankenhaus"
+        # Ausgang appears in 2 distinct videos so ranks above Brücke (1 video)
+        assert digest["words"][0]["lemma"].lower() == "ausgang"
         assert digest["words"][0]["hit_count"] == 2
         assert digest["words"][0]["distinct_videos"] == 2
         assert digest["words"][0]["example_de"] != ""
-        assert digest["words"][1]["lemma"] == "Bäckerei"
+        assert digest["words"][1]["lemma"] == "Brücke"
         assert digest["words"][1]["distinct_videos"] == 1
 
         # Filtering by video_id returns only words seen in that video
         filtered = get_immersion_digest(conn, limit=10, video_id="vid_2")
-        assert [w["lemma"].lower() for w in filtered["words"]] == ["krankenhaus"]
+        assert [w["lemma"].lower() for w in filtered["words"]] == ["ausgang"]
 
 
 def test_subtitles_enrich_populates_digest_and_promote_is_idempotent(
@@ -129,7 +129,7 @@ def test_subtitles_enrich_populates_digest_and_promote_is_idempotent(
                         "index": 0,
                         "start_ms": 0,
                         "end_ms": 3000,
-                        "text_de": "Das Krankenhaus liegt neben der Bäckerei.",
+                        "text_de": "Der Ausgang liegt neben der Brücke.",
                     }
                 ],
             },
@@ -143,7 +143,7 @@ def test_subtitles_enrich_populates_digest_and_promote_is_idempotent(
         assert digest["videos"][0]["video_id"] == "yt_abc"
         assert digest["videos"][0]["title"] == "Tag im Café"
         lemmas = {w["lemma"] for w in digest["words"]}
-        assert "Krankenhaus" in lemmas or "Bäckerei" in lemmas
+        assert "Ausgang" in lemmas or "Brücke" in lemmas
 
         # Promote top words into vocab_items
         r_promote_1 = client.post(

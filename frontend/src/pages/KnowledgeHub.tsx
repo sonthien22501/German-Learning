@@ -61,6 +61,7 @@ export function KnowledgeHub({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [spotlightSignal, setSpotlightSignal] = useState(0);
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -81,8 +82,10 @@ export function KnowledgeHub({
   const focusedFieldRef = useRef<"example_de" | "body_en">("example_de");
   const exampleInputRef = useRef<HTMLInputElement>(null);
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const fetchSeqRef = useRef(0);
 
   const fetchItems = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -92,13 +95,17 @@ export function KnowledgeHub({
         search,
         pinned_only: pinnedOnly,
       });
+      if (seq !== fetchSeqRef.current) return;
       setItems(res.items);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       setError(
         err instanceof Error ? err.message : "Could not load tips and notes.",
       );
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [category, stageFilter, search, pinnedOnly]);
 
@@ -198,13 +205,12 @@ export function KnowledgeHub({
         example_vi: exampleVi.trim(),
       };
       if (editingId) {
-        const updated = await updateKnowledge(editingId, payload);
-        setItems((prev) =>
-          prev.map((item) => (item.id === updated.id ? updated : item)),
-        );
+        await updateKnowledge(editingId, payload);
+        await fetchItems();
+        setSpotlightSignal((s) => s + 1);
       } else {
-        const created = await createKnowledge(payload);
-        setItems((prev) => [created, ...prev]);
+        await createKnowledge(payload);
+        await fetchItems();
         setSpotlightSignal((s) => s + 1);
       }
       resetForm();
@@ -217,6 +223,8 @@ export function KnowledgeHub({
   }
 
   async function handleTogglePin(item: KnowledgeItem) {
+    if (busyIds.has(item.id)) return;
+    setBusyIds((prev) => new Set(prev).add(item.id));
     setError(null);
     try {
       const updated = await updateKnowledge(item.id, {
@@ -227,12 +235,21 @@ export function KnowledgeHub({
           .map((row) => (row.id === updated.id ? updated : row))
           .filter((row) => !pinnedOnly || row.is_pinned),
       );
+      setSpotlightSignal((s) => s + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update pin.");
+    } finally {
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
     }
   }
 
   async function handleDelete(item: KnowledgeItem) {
+    if (busyIds.has(item.id)) return;
+    setBusyIds((prev) => new Set(prev).add(item.id));
     setError(null);
     try {
       await deleteKnowledge(item.id);
@@ -241,8 +258,15 @@ export function KnowledgeHub({
         resetForm();
         setFormOpen(false);
       }
+      setSpotlightSignal((s) => s + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete note.");
+    } finally {
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
     }
   }
 
@@ -724,8 +748,9 @@ export function KnowledgeHub({
 
               <div className="flex shrink-0 items-center gap-2">
                 <button
-                  className={`ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border ${item.is_pinned ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
+                  className={`ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border disabled:cursor-not-allowed disabled:opacity-50 ${item.is_pinned ? "bauhaus-btn-primary" : "bauhaus-btn-secondary"}`}
                   type="button"
+                  disabled={busyIds.has(item.id)}
                   aria-pressed={item.is_pinned}
                   aria-label={
                     item.is_pinned
@@ -739,16 +764,18 @@ export function KnowledgeHub({
                 {!item.is_builtin && (
                   <>
                     <button
-                      className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md"
+                      className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md disabled:cursor-not-allowed disabled:opacity-50"
                       type="button"
+                      disabled={busyIds.has(item.id)}
                       aria-label={`Edit ${item.title_en}`}
                       onClick={() => openEditForm(item)}
                     >
                       <Pencil className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <button
-                      className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md"
+                      className="bauhaus-btn-secondary ui-transition inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md disabled:cursor-not-allowed disabled:opacity-50"
                       type="button"
+                      disabled={busyIds.has(item.id)}
                       aria-label={`Delete ${item.title_en}`}
                       onClick={() => void handleDelete(item)}
                     >

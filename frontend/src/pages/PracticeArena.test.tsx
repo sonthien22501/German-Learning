@@ -388,4 +388,110 @@ describe("PracticeArena and SpeakingLab", () => {
     );
     expect(onClearFocusVocab).toHaveBeenCalledTimes(1);
   });
+
+  it("disables Check answer after submitting and submits speaking_repeat once when score >= 60", async () => {
+    vi.mocked(client.getNextExercise).mockResolvedValueOnce(FIRST_EXERCISE);
+    vi.mocked(client.submitExercise).mockResolvedValueOnce(SUBMIT_OK);
+
+    const { unmount } = render(
+      <PracticeArena activeStage="A1.1" onStageChange={vi.fn()} />,
+    );
+    await screen.findByRole("button", { name: "die" });
+    fireEvent.click(screen.getByRole("button", { name: "die" }));
+    const checkBtn = screen.getByRole("button", { name: "Check answer" });
+    fireEvent.click(checkBtn);
+    await screen.findByText("Tür is feminine, so use 'die'.");
+    expect(checkBtn).toBeDisabled();
+    expect(client.submitExercise).toHaveBeenCalledTimes(1);
+    unmount();
+
+    vi.clearAllMocks();
+    vi.mocked(client.getNextExercise).mockResolvedValueOnce({
+      ...FIRST_EXERCISE,
+      exercise_id: "ex_spk",
+      question_hash: "hash_spk",
+      exercise_type: "speaking_repeat",
+      prompt_de: "Die Tür ist offen.",
+      options: [],
+    });
+    vi.mocked(client.evaluateSpeaking).mockResolvedValueOnce({
+      overall_score: 65,
+      transcript: "Die Tür ist offen",
+      words: [],
+      summary_en: "Good.",
+      summary_vi: "Tốt.",
+    });
+    vi.mocked(client.submitExercise).mockResolvedValueOnce(SUBMIT_OK);
+
+    render(<PracticeArena activeStage="A1.1" onStageChange={vi.fn()} />);
+    const input = await screen.findByLabelText("What you spoke (fallback)");
+    fireEvent.change(input, { target: { value: "Die Tür ist offen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate speech" }));
+
+    await waitFor(() => {
+      expect(client.submitExercise).toHaveBeenCalledTimes(1);
+    });
+    expect(client.submitExercise).toHaveBeenCalledWith({
+      exercise_id: "ex_spk",
+      question_hash: "hash_spk",
+      concept_id: "a11_articles",
+      vocab_id: "v_tuer",
+      answer: "Die Tür ist offen.",
+    });
+
+    // Re-evaluating the same speaking exercise must not double-submit
+    vi.mocked(client.evaluateSpeaking).mockResolvedValueOnce({
+      overall_score: 80,
+      transcript: "Die Tür ist offen",
+      words: [],
+      summary_en: "Great.",
+      summary_vi: "Rất tốt.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate speech" }));
+    await screen.findByText("80%");
+    expect(client.submitExercise).toHaveBeenCalledTimes(1);
+  });
+
+  it("SpeakingLab resets spokenText on targetText change and handles 503 ASR unavailable gracefully", async () => {
+    vi.mocked(client.evaluateSpeaking).mockRejectedValueOnce(
+      new client.ApiError(503, "Whisper and Gemini ASR are not configured."),
+    );
+
+    const { rerender } = render(<SpeakingLab targetText="Guten Morgen." />);
+    const input = screen.getByLabelText(
+      "What you spoke (fallback)",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Guten Morgen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate speech" }));
+
+    expect(
+      await screen.findByText(/speech recognition is offline|ASR/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+
+    rerender(<SpeakingLab targetText="Auf Wiedersehen." />);
+    expect(input.value).toBe("");
+  });
+
+  it("renders Retry button when initial exercise load fails and disables inputs after grading", async () => {
+    vi.mocked(client.getNextExercise)
+      .mockRejectedValueOnce(new Error("Backend down"))
+      .mockResolvedValueOnce(FIRST_EXERCISE);
+    vi.mocked(client.submitExercise).mockResolvedValueOnce(SUBMIT_OK);
+
+    render(<PracticeArena activeStage="A1.1" onStageChange={vi.fn()} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Backend down");
+    const retryBtn = screen.getByRole("button", { name: "Retry" });
+    fireEvent.click(retryBtn);
+
+    const dieBtn = await screen.findByRole("button", { name: "die" });
+    fireEvent.click(dieBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
+    await screen.findByText("Tür is feminine, so use 'die'.");
+
+    expect(dieBtn).toBeDisabled();
+    expect(screen.getByRole("button", { name: "der" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "das" })).toBeDisabled();
+  });
 });

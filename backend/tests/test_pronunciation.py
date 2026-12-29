@@ -65,7 +65,7 @@ def test_tts_validation_rejects_empty_and_overlong() -> None:
     with pytest.raises(ValueError):
         synthesize_german_tts("   ")
     with pytest.raises(ValueError):
-        synthesize_german_tts("a" * 301)
+        synthesize_german_tts("a" * 1201)
 
 
 def test_tts_produces_valid_wav_with_anna() -> None:
