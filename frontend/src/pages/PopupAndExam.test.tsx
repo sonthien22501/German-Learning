@@ -874,4 +874,151 @@ describe("PopupMode, ExamCenter, and Roadmap", () => {
     expect(client.updatePrefs).toHaveBeenCalledWith({ write_rep_target: 3 });
     expect(window.localStorage.getItem("dc_write_rep_target")).toBe("3");
   });
+
+  it("PopupMode Step 2 shows rep counter and Reps selector, unlocks I remember it immediately on repTarget=0 or when lowered to 1", async () => {
+    window.localStorage.setItem("dc_write_rep_target", "3");
+    vi.mocked(client.getTicker).mockResolvedValueOnce(TICKER_ITEM);
+    vi.mocked(client.getPrefs).mockResolvedValueOnce({ write_rep_target: 3 });
+
+    render(<PopupMode activeStage="A1.1" />);
+    await screen.findByText("Word 1 of 3");
+    fireEvent.click(screen.getByRole("button", { name: "Next word" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next word" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start memory check" }));
+
+    const memInput = await screen.findByLabelText(/Type the German word/i);
+    fireEvent.change(memInput, { target: { value: "die Tür" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+
+    expect(await screen.findByText(/1 \/ 3 reps logged/i)).toBeInTheDocument();
+    const lockedBtn = screen.getByRole("button", { name: /I remember it/i });
+    expect(lockedBtn).toBeDisabled();
+
+    // Lower Reps to Unlimited (0) directly inside Step 2 -> unlocks immediately
+    const step2RepSelect = screen.getByLabelText(/^Reps$/i);
+    fireEvent.change(step2RepSelect, { target: { value: "0" } });
+    expect(lockedBtn).toBeEnabled();
+    expect(screen.getByText(/Unlimited reps:/i)).toBeInTheDocument();
+  });
+
+  it("PopupMode syncs completedCount from ticker and resets to 0 after accepted snooze", async () => {
+    const webkitPost = vi.fn();
+    Object.defineProperty(window, "webkit", {
+      value: { messageHandlers: { dcSnooze: { postMessage: webkitPost } } },
+      configurable: true,
+    });
+    vi.mocked(client.getTicker).mockResolvedValueOnce({
+      ...TICKER_ITEM,
+      words_completed_since_snooze: 4,
+    });
+    vi.mocked(client.requestSnooze).mockResolvedValueOnce({
+      snoozed_until: "2026-12-29T21:00:00+00:00",
+      accepted: true,
+      required_words: 3,
+    });
+
+    render(<PopupMode activeStage="A1.1" />);
+
+    const snoozeBtn = await screen.findByRole("button", {
+      name: /Snooze 30m/i,
+    });
+    await waitFor(() => expect(snoozeBtn).toBeEnabled());
+    fireEvent.click(snoozeBtn);
+
+    await waitFor(() => {
+      expect(client.requestSnooze).toHaveBeenCalledWith(30, 4);
+    });
+    expect(webkitPost).toHaveBeenCalledWith({
+      snoozed_until: "2026-12-29T21:00:00+00:00",
+    });
+    await waitFor(() => expect(snoozeBtn).toBeDisabled());
+    expect(screen.getByText("0/3")).toBeInTheDocument();
+
+    Reflect.deleteProperty(window, "webkit");
+  });
+
+  it("PopupMode separates Quick check state from Step 3 scoped exercise state", async () => {
+    vi.mocked(client.getTicker).mockResolvedValueOnce(TICKER_ITEM);
+    vi.mocked(client.getNextExercise)
+      .mockResolvedValueOnce(SAMPLE_EXERCISE("ex_step3"))
+      .mockResolvedValueOnce({
+        ...SAMPLE_EXERCISE("ex_quick"),
+        prompt_en: "Quick unscoped question",
+      });
+
+    render(<PopupMode activeStage="A1.1" />);
+    await screen.findByText("Word 1 of 3");
+    fireEvent.click(screen.getByRole("button", { name: "Next word" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next word" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start memory check" }));
+
+    for (const word of ["die Tür", "der Tisch", "das Buch"]) {
+      const input = await screen.findByLabelText(/Type the German word/i);
+      fireEvent.change(input, { target: { value: word } });
+      fireEvent.click(screen.getByRole("button", { name: "Check" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "I remember it" }),
+      );
+    }
+
+    expect(
+      await screen.findByText("Choose the article for Tür (door)."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Quick check" }));
+    expect(
+      await screen.findByText("Quick unscoped question"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Learn 3 words" }));
+    expect(
+      await screen.findByText("Choose the article for Tür (door)."),
+    ).toBeInTheDocument();
+  });
+
+  it("ExamCenter disables UmlautBar on choice questions and disables Submit when 0 answers", async () => {
+    const startRes: ExamStartResponse = {
+      exam_id: "exam_umlaut",
+      stage: "A1.1",
+      mode: "mock_exam",
+      pass_threshold: 70,
+      questions: [
+        {
+          question_id: "q_choice",
+          question_hash: "h_choice",
+          stage: "A1.1",
+          concept_id: "a11_articles",
+          exercise_type: "article_gender",
+          prompt_de: "___ Tür",
+          prompt_en: "Door article",
+          prompt_vi: "Mạo từ cửa",
+          annotated_tokens: [],
+          options: ["der", "die", "das"],
+          expected_hint: "",
+        },
+      ],
+    };
+    vi.mocked(client.startExam).mockResolvedValueOnce(startRes);
+
+    render(
+      <ExamCenter
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        initialMode="mock_exam"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start mock exam" }));
+    await screen.findByText("Door article");
+
+    const umlautBtn = screen.getByRole("button", { name: "ä" });
+    expect(umlautBtn).toBeDisabled();
+    fireEvent.click(umlautBtn);
+    expect(screen.getByText(/Answered 0\/1/i)).toBeInTheDocument();
+
+    const submitBtn = screen.getByRole("button", { name: "Submit exam" });
+    expect(submitBtn).toBeDisabled();
+    expect(
+      screen.getByText(/Answer at least 1 question before submitting/i),
+    ).toBeInTheDocument();
+  });
 });

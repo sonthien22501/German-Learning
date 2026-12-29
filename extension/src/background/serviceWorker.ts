@@ -193,6 +193,18 @@ function normalizeQuizCards(
           : typeof rec.prompt === "string" && rec.prompt.trim()
             ? rec.prompt.trim()
             : `What does "${article ? `${article} ` : ""}${lemma}" mean?`,
+      prompt_de:
+        typeof rec.prompt_de === "string" && rec.prompt_de.trim()
+          ? rec.prompt_de.trim()
+          : undefined,
+      explanation_en:
+        typeof rec.explanation_en === "string" && rec.explanation_en.trim()
+          ? rec.explanation_en.trim()
+          : undefined,
+      explanation_vi:
+        typeof rec.explanation_vi === "string" && rec.explanation_vi.trim()
+          ? rec.explanation_vi.trim()
+          : undefined,
       options,
       correct_answer: correct,
       stage_code:

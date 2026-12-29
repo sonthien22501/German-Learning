@@ -102,23 +102,37 @@ export async function initPopup(
     }
   };
 
+  const showQuizTabError = () => {
+    if (!passStatusEl) return;
+    passStatusEl.textContent =
+      "Open any regular website or YouTube tab to run a quick quiz.";
+    passStatusEl.hidden = false;
+  };
+
   triggerQuizBtn?.addEventListener("click", () => {
     try {
       if (typeof chrome !== "undefined" && chrome?.tabs?.query) {
         chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
           const tabId = tabs?.[0]?.id;
-          if (typeof tabId !== "number") return;
+          if (typeof tabId !== "number") {
+            showQuizTabError();
+            return;
+          }
           try {
             chrome.tabs.sendMessage(tabId, { type: "DC_TRIGGER_QUIZ" }, () => {
-              void chrome.runtime?.lastError;
+              if (chrome.runtime?.lastError) {
+                showQuizTabError();
+              }
             });
           } catch {
-            // Restricted browser page
+            showQuizTabError();
           }
         });
+      } else {
+        showQuizTabError();
       }
     } catch {
-      // Ignore unavailable tabs API
+      showQuizTabError();
     }
   });
 

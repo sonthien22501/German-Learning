@@ -352,4 +352,77 @@ describe("Textbooks workspace", () => {
     );
     expect(ingestBtn).not.toBeDisabled();
   });
+
+  it("clamps offset back when ledger returns empty page after filtering/ingesting and disables ingest when pending_pages is 0", async () => {
+    const doneBook: TextbookSummary = {
+      ...BOOK_A11,
+      pending_pages: 0,
+      extracted_pages: 4,
+      no_content_pages: 0,
+      failed_pages: 0,
+      coverage_pct: 100,
+    };
+    const pages26 = Array.from({ length: 26 }, (_, i) => ({
+      page_number: i + 1,
+      status: "pending" as const,
+      extraction_method: "",
+      detected_stage_code: "A1.1",
+      chapter_label: "",
+      concepts_count: 0,
+      vocab_count: 0,
+      exercises_count: 0,
+      error_message: "",
+      processed_at: null,
+    }));
+
+    vi.mocked(client.getTextbooks).mockResolvedValue({
+      ...SUMMARY_TWO_BOOKS,
+      books: [doneBook],
+    });
+    vi.mocked(client.getTextbookLedger)
+      .mockResolvedValueOnce({
+        book: doneBook,
+        status_filter: null,
+        offset: 0,
+        limit: 25,
+        total_matching: 26,
+        pages: pages26.slice(0, 25),
+      })
+      .mockResolvedValueOnce({
+        book: doneBook,
+        status_filter: null,
+        offset: 25,
+        limit: 25,
+        total_matching: 2,
+        pages: [],
+      })
+      .mockResolvedValueOnce({
+        book: doneBook,
+        status_filter: null,
+        offset: 0,
+        limit: 25,
+        total_matching: 2,
+        pages: pages26.slice(0, 2),
+      });
+
+    render(<Textbooks onPracticeStage={vi.fn()} />);
+
+    await screen.findByText("A1.1.pdf");
+    expect(
+      screen.getByRole("button", { name: /Ingest next batch/i }),
+    ).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    await waitFor(() => {
+      expect(client.getTextbookLedger).toHaveBeenCalledWith("a1-1", {
+        status: "",
+        offset: 0,
+        limit: 25,
+      });
+    });
+    expect(
+      await screen.findByRole("button", { name: /Inspect page 1/i }),
+    ).toBeInTheDocument();
+  });
 });

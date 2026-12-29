@@ -385,7 +385,13 @@ export class WebReaderController {
     void this.inspectWord(word, sentence);
   };
 
-  private readonly onMouseUp = () => {
+  private readonly onMouseUp = (e: MouseEvent) => {
+    if (
+      this.hostEl &&
+      (e.target === this.hostEl || e.composedPath?.().includes(this.hostEl))
+    ) {
+      return;
+    }
     const sel = this.deps.win.getSelection?.();
     const text = sel?.toString().trim() ?? "";
     if (
@@ -723,6 +729,10 @@ export class WebReaderController {
       label.textContent = "DE";
       pill.appendChild(label);
       const { text, sentence } = this.selectionPill;
+      pill.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
       pill.addEventListener("click", (e) => {
         e.stopPropagation();
         void this.inspectWord(text, sentence);

@@ -8,9 +8,12 @@ export interface TtsPlaybackCallbacks {
 }
 
 let activeAudioEl: HTMLAudioElement | null = null;
+let activeCallbacks: TtsPlaybackCallbacks | null = null;
 let playbackToken = 0;
 
 function stopActiveAudio(): void {
+  const prevCallbacks = activeCallbacks;
+  activeCallbacks = null;
   if (activeAudioEl) {
     try {
       activeAudioEl.onended = null;
@@ -21,12 +24,14 @@ function stopActiveAudio(): void {
     }
     activeAudioEl = null;
   }
+  prevCallbacks?.onEnd?.();
 }
 
 function speakWithBrowserFallback(
   text: string,
   rate: number,
   lang: TtsLang,
+  token: number,
   callbacks?: TtsPlaybackCallbacks,
 ): void {
   const synth =
@@ -40,6 +45,8 @@ function speakWithBrowserFallback(
   const bcp47 = lang === "vi" ? "vi-VN" : "de-DE";
 
   if (!synth || typeof synth.speak !== "function" || !UtteranceCtor) {
+    if (token !== playbackToken) return;
+    activeCallbacks = null;
     callbacks?.onError?.(
       `${langLabel} audio is unavailable because the backend and browser speech synthesis are offline.`,
     );
@@ -60,9 +67,13 @@ function speakWithBrowserFallback(
       utterance.voice = matchedVoice;
     }
     utterance.onend = () => {
+      if (token !== playbackToken) return;
+      activeCallbacks = null;
       callbacks?.onEnd?.();
     };
     utterance.onerror = () => {
+      if (token !== playbackToken) return;
+      activeCallbacks = null;
       callbacks?.onError?.(
         `Browser speech synthesis failed for ${langLabel} audio.`,
       );
@@ -73,6 +84,8 @@ function speakWithBrowserFallback(
     }
     synth.speak(utterance);
   } catch {
+    if (token !== playbackToken) return;
+    activeCallbacks = null;
     callbacks?.onError?.(
       `Browser speech synthesis failed for ${langLabel} audio.`,
     );
@@ -94,9 +107,10 @@ export function playTtsAudio(
 
   const token = ++playbackToken;
   stopActiveAudio();
+  activeCallbacks = callbacks ?? null;
 
   if (typeof globalThis.Audio === "undefined") {
-    speakWithBrowserFallback(trimmed, rate, lang, callbacks);
+    speakWithBrowserFallback(trimmed, rate, lang, token, callbacks);
     return;
   }
 
@@ -104,7 +118,7 @@ export function playTtsAudio(
   const triggerFallback = () => {
     if (fallbackTriggered || token !== playbackToken) return;
     fallbackTriggered = true;
-    speakWithBrowserFallback(trimmed, rate, lang, callbacks);
+    speakWithBrowserFallback(trimmed, rate, lang, token, callbacks);
   };
 
   try {
@@ -113,6 +127,7 @@ export function playTtsAudio(
     audio.onended = () => {
       if (activeAudioEl === audio) activeAudioEl = null;
       if (!fallbackTriggered && token === playbackToken) {
+        activeCallbacks = null;
         callbacks?.onEnd?.();
       }
     };

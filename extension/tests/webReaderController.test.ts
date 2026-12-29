@@ -200,4 +200,68 @@ describe("WebReaderController", () => {
 
     controller.destroy();
   });
+
+  it("prevents DE selection pill from self-destructing on mousedown and Shadow DOM mouseup (#3)", async () => {
+    document.body.innerHTML = `<p id="p">We have an appointment tomorrow.</p>`;
+    const p = document.getElementById("p")!;
+    const textNode = p.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, 11);
+    range.setEnd(textNode, 22);
+    range.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        top: 80,
+        right: 180,
+        bottom: 100,
+        width: 80,
+        height: 20,
+      }) as DOMRect;
+    const mockSelection = {
+      toString: () => "appointment",
+      anchorNode: textNode,
+      rangeCount: 1,
+      getRangeAt: () => range,
+    };
+    vi.spyOn(window, "getSelection").mockReturnValue(
+      mockSelection as unknown as Selection,
+    );
+
+    const controller = new WebReaderController({
+      doc: document,
+      win: window,
+      initialSettings: {
+        ...DEFAULT_SETTINGS,
+        readingImmersionEnabled: false,
+      },
+      sendMessage: async () => ({ ok: false, offline: true, error: "offline" }),
+    });
+    await controller.start();
+
+    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    const host = document.querySelector("[data-dc-reader]") as HTMLElement;
+    expect(host?.shadowRoot).not.toBeNull();
+    const pill = host.shadowRoot!.querySelector(
+      ".dc-sel-pill",
+    ) as HTMLButtonElement;
+    expect(pill).not.toBeNull();
+
+    // mousedown on pill must call preventDefault() so selection is not collapsed
+    const downEvent = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    pill.dispatchEvent(downEvent);
+    expect(downEvent.defaultPrevented).toBe(true);
+
+    // Even if selection cleared before mouseup inside our Shadow DOM, pill must survive
+    mockSelection.toString = () => "";
+    pill.dispatchEvent(
+      new MouseEvent("mouseup", { bubbles: true, composed: true }),
+    );
+    const hostAfter = document.querySelector("[data-dc-reader]") as HTMLElement;
+    expect(hostAfter?.shadowRoot?.querySelector(".dc-sel-pill")).not.toBeNull();
+
+    controller.destroy();
+  });
 });

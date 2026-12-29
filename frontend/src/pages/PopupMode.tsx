@@ -110,12 +110,30 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   const [snoozeAccepted, setSnoozeAccepted] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Quick check / Step 3 exercise state
-  const [exercise, setExercise] = useState<ExerciseResponse | null>(null);
-  const [answer, setAnswer] = useState("");
-  const [result, setResult] = useState<ExerciseSubmitResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  // Quick check exercise state (separate from Step 3 scoped exercise state)
+  const [quickExercise, setQuickExercise] = useState<ExerciseResponse | null>(
+    null,
+  );
+  const [quickAnswer, setQuickAnswer] = useState("");
+  const [quickResult, setQuickResult] = useState<ExerciseSubmitResponse | null>(
+    null,
+  );
+  const [quickLoading, setQuickLoading] = useState(false);
+  const [quickSubmitting, setQuickSubmitting] = useState(false);
+  const quickSeqRef = useRef(0);
+
+  // Step 3 scoped 3-word exercise state
+  const [step3Exercise, setStep3Exercise] = useState<ExerciseResponse | null>(
+    null,
+  );
+  const [step3Answer, setStep3Answer] = useState("");
+  const [step3Result, setStep3Result] = useState<ExerciseSubmitResponse | null>(
+    null,
+  );
+  const [step3Loading, setStep3Loading] = useState(false);
+  const [step3Submitting, setStep3Submitting] = useState(false);
+  const step3SeqRef = useRef(0);
+
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Learn 3 words (1. Teach -> 2. Remember -> 3. Exercise) state
@@ -180,15 +198,21 @@ export function PopupMode({ activeStage }: PopupModeProps) {
     setRememberRepCount(0);
     setRememberHint(null);
     setRememberBanner(null);
-    setExercise(null);
-    setResult(null);
-    setAnswer("");
+    step3SeqRef.current += 1;
+    setStep3Exercise(null);
+    setStep3Result(null);
+    setStep3Answer("");
+    setStep3Loading(false);
+    setStep3Submitting(false);
   }, []);
 
   const loadTicker = useCallback(async () => {
     try {
       const next = await getTicker();
       setTicker(next);
+      setCompletedCount((prev) =>
+        Math.max(prev, next.words_completed_since_snooze ?? 0),
+      );
     } catch {
       // keep popup usable even if ticker endpoint fails
     }
@@ -212,11 +236,21 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   }, [activeStage, resetMiniRound]);
 
   const loadExercise = useCallback(
-    async (scopedVocabIds?: string[]) => {
-      setLoading(true);
+    async (target: "quick" | "step3", scopedVocabIds?: string[]) => {
+      const isStep3 = target === "step3";
+      const seqRef = isStep3 ? step3SeqRef : quickSeqRef;
+      const seq = ++seqRef.current;
+
+      if (isStep3) {
+        setStep3Loading(true);
+        setStep3Result(null);
+        setStep3Answer("");
+      } else {
+        setQuickLoading(true);
+        setQuickResult(null);
+        setQuickAnswer("");
+      }
       setError(null);
-      setResult(null);
-      setAnswer("");
       try {
         const next =
           scopedVocabIds && scopedVocabIds.length > 0
@@ -230,13 +264,25 @@ export function PopupMode({ activeStage }: PopupModeProps) {
             : await getNextExercise(activeStage, "practice", [
                 ...POPUP_EXERCISE_TYPES,
               ]);
-        setExercise(next);
+        if (seq !== seqRef.current) return;
+        if (isStep3) {
+          setStep3Exercise(next);
+        } else {
+          setQuickExercise(next);
+        }
       } catch (err) {
+        if (seq !== seqRef.current) return;
         setError(
           err instanceof Error ? err.message : "Could not load exercise.",
         );
       } finally {
-        setLoading(false);
+        if (seq === seqRef.current) {
+          if (isStep3) {
+            setStep3Loading(false);
+          } else {
+            setQuickLoading(false);
+          }
+        }
       }
     },
     [activeStage],
@@ -272,10 +318,10 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   }, [loadCurriculum]);
 
   useEffect(() => {
-    if (mode === "quick") {
-      void loadExercise();
+    if (mode === "quick" && !quickExercise && !quickLoading) {
+      void loadExercise("quick");
     }
-  }, [mode, loadExercise]);
+  }, [mode, quickExercise, quickLoading, loadExercise]);
 
   useEffect(() => {
     setTeachTyped("");
@@ -436,30 +482,58 @@ export function PopupMode({ activeStage }: PopupModeProps) {
     setRememberBanner(null);
     if (rest.length === 0) {
       setMiniStep("exercise");
-      void loadExercise(roundWordIds);
+      void loadExercise("step3", roundWordIds);
     }
   }
 
-  async function handleSubmitExercise() {
-    if (!exercise || result !== null || !answer.trim()) return;
-    setSubmitting(true);
+  async function handleSubmitExercise(target: "quick" | "step3") {
+    const isStep3 = target === "step3";
+    const activeEx = isStep3 ? step3Exercise : quickExercise;
+    const activeAns = isStep3 ? step3Answer : quickAnswer;
+    const activeRes = isStep3 ? step3Result : quickResult;
+    const isLoading = isStep3 ? step3Loading : quickLoading;
+    const isSubmitting = isStep3 ? step3Submitting : quickSubmitting;
+    const seqRef = isStep3 ? step3SeqRef : quickSeqRef;
+    const seq = seqRef.current;
+
+    if (
+      !activeEx ||
+      isSubmitting ||
+      isLoading ||
+      activeRes !== null ||
+      !activeAns.trim()
+    ) {
+      return;
+    }
+
+    if (isStep3) setStep3Submitting(true);
+    else setQuickSubmitting(true);
     setError(null);
     try {
       const res = await submitExercise({
-        exercise_id: exercise.exercise_id,
-        question_hash: exercise.question_hash,
-        concept_id: exercise.concept_id,
-        vocab_id: exercise.vocab_id,
-        answer: answer.trim(),
+        exercise_id: activeEx.exercise_id,
+        question_hash: activeEx.question_hash,
+        concept_id: activeEx.concept_id,
+        vocab_id: activeEx.vocab_id,
+        answer: activeAns.trim(),
       });
-      setResult(res);
-      if (res.correct && mode === "quick") {
-        setCompletedCount((c) => c + 1);
+      if (seq !== seqRef.current) return;
+      if (isStep3) {
+        setStep3Result(res);
+      } else {
+        setQuickResult(res);
+        if (res.correct) {
+          setCompletedCount((c) => c + 1);
+        }
       }
     } catch (err) {
+      if (seq !== seqRef.current) return;
       setError(err instanceof Error ? err.message : "Submission failed.");
     } finally {
-      setSubmitting(false);
+      if (seq === seqRef.current) {
+        if (isStep3) setStep3Submitting(false);
+        else setQuickSubmitting(false);
+      }
     }
   }
 
@@ -470,7 +544,20 @@ export function PopupMode({ activeStage }: PopupModeProps) {
       const res = await requestSnooze(30, completedCount);
       setSnoozeAccepted(res.accepted);
       if (res.accepted) {
+        setCompletedCount(0);
         setSnoozeMessage("Snoozed for 30 minutes. Have fun.");
+        const webkit = (
+          window as unknown as {
+            webkit?: {
+              messageHandlers?: {
+                dcSnooze?: { postMessage?: (payload: unknown) => void };
+              };
+            };
+          }
+        ).webkit;
+        webkit?.messageHandlers?.dcSnooze?.postMessage?.({
+          snoozed_until: res.snoozed_until,
+        });
       } else {
         setSnoozeMessage(
           `Complete ${res.required_words} exercises before snoozing.`,
@@ -482,37 +569,164 @@ export function PopupMode({ activeStage }: PopupModeProps) {
   }
 
   const canSnooze = completedCount >= REQUIRED_WORDS;
-  const hasChoices =
-    exercise !== null &&
-    exercise.options.length > 0 &&
-    (exercise.exercise_type === "article_gender" ||
-      exercise.exercise_type === "grammar_cloze");
-  const maskArticles =
-    exercise !== null &&
-    !result &&
-    (exercise.exercise_type === "article_gender" ||
-      exercise.exercise_type === "grammar_cloze");
-  const hidePromptDe =
-    exercise !== null &&
-    !result &&
-    (exercise.exercise_type === "trilingual_translate" ||
-      exercise.exercise_type === "sentence_order");
 
-  function renderExercisePanel(scopedIds?: string[]) {
-    if (loading && !exercise) {
+  const activeStep3PostCheck =
+    mode === "learn" && miniStep === "remember" && revealed && activeRecallWord;
+  const activeStep3PostStatus =
+    activeStep3PostCheck && rememberPostTyped.trim()
+      ? checkTypedVocabMatch(rememberPostTyped, activeRecallWord!)
+      : null;
+  const activeStep3ShowPostInput =
+    activeStep3PostCheck && (rememberBanner?.kind !== "ok" || repTarget !== 1);
+  const activeStep3CanRemember = Boolean(
+    activeStep3PostCheck &&
+    (repTarget === 0 || repTarget === 1
+      ? rememberBanner?.kind === "ok" ||
+        activeStep3PostStatus === "exact" ||
+        rememberRepCount >= 1
+      : rememberRepCount >= repTarget),
+  );
+
+  useEffect(() => {
+    function handleGlobalKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Enter") return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName?.toLowerCase();
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        tag === "button"
+      ) {
+        return;
+      }
+
+      if (
+        activeStep3PostCheck &&
+        !activeStep3ShowPostInput &&
+        activeStep3CanRemember &&
+        !savingRecall
+      ) {
+        e.preventDefault();
+        void handleRemembered();
+        return;
+      }
+
+      const exTarget: "quick" | "step3" | null =
+        mode === "quick"
+          ? "quick"
+          : mode === "learn" && miniStep === "exercise"
+            ? "step3"
+            : null;
+      if (!exTarget) return;
+
+      const activeEx = exTarget === "step3" ? step3Exercise : quickExercise;
+      const activeAns = exTarget === "step3" ? step3Answer : quickAnswer;
+      const activeRes = exTarget === "step3" ? step3Result : quickResult;
+      const isLoading = exTarget === "step3" ? step3Loading : quickLoading;
+      const isSubmitting =
+        exTarget === "step3" ? step3Submitting : quickSubmitting;
+      if (!activeEx) return;
+
+      const choiceQuestion =
+        activeEx.options.length > 0 &&
+        (activeEx.exercise_type === "article_gender" ||
+          activeEx.exercise_type === "grammar_cloze");
+
+      if (activeRes !== null && !isLoading) {
+        e.preventDefault();
+        void loadExercise(
+          exTarget,
+          exTarget === "step3" ? roundWordIds : undefined,
+        );
+      } else if (
+        choiceQuestion &&
+        activeAns.trim() &&
+        !isSubmitting &&
+        !isLoading
+      ) {
+        e.preventDefault();
+        void handleSubmitExercise(exTarget);
+      }
+    }
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  });
+
+  function renderRepTargetSelect(id: string) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <label
+          htmlFor={id}
+          className="text-type-sm font-medium whitespace-nowrap"
+          style={{ color: "var(--muted)" }}
+        >
+          Reps
+        </label>
+        <select
+          id={id}
+          value={repTarget}
+          onChange={(e) => handleChangeRepTarget(Number(e.target.value))}
+          className="min-h-11 cursor-pointer rounded-md border px-2 text-type-sm font-medium"
+          style={{
+            backgroundColor: "var(--surface)",
+            borderColor: "var(--border-strong)",
+            color: "var(--text)",
+          }}
+        >
+          {WRITE_REP_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+
+  function renderExercisePanel(
+    target: "quick" | "step3",
+    scopedIds?: string[],
+  ) {
+    const isStep3 = target === "step3";
+    const activeEx = isStep3 ? step3Exercise : quickExercise;
+    const activeAns = isStep3 ? step3Answer : quickAnswer;
+    const setActiveAns = isStep3 ? setStep3Answer : setQuickAnswer;
+    const activeRes = isStep3 ? step3Result : quickResult;
+    const isLoading = isStep3 ? step3Loading : quickLoading;
+    const isSubmitting = isStep3 ? step3Submitting : quickSubmitting;
+
+    const hasChoices =
+      activeEx !== null &&
+      activeEx.options.length > 0 &&
+      (activeEx.exercise_type === "article_gender" ||
+        activeEx.exercise_type === "grammar_cloze");
+    const maskArticles =
+      activeEx !== null &&
+      !activeRes &&
+      (activeEx.exercise_type === "article_gender" ||
+        activeEx.exercise_type === "grammar_cloze");
+    const hidePromptDe =
+      activeEx !== null &&
+      !activeRes &&
+      (activeEx.exercise_type === "trilingual_translate" ||
+        activeEx.exercise_type === "sentence_order");
+
+    if (isLoading && !activeEx) {
       return (
         <p className="text-type-sm m-0" style={{ color: "var(--muted)" }}>
           Loading...
         </p>
       );
     }
-    if (!exercise) return null;
+    if (!activeEx) return null;
     return (
       <div className="space-y-4">
         <div className="space-y-1">
-          <p className="text-type-sm m-0">{exercise.prompt_en}</p>
+          <p className="text-type-sm m-0">{activeEx.prompt_en}</p>
           <p className="text-type-sm m-0" style={{ color: "var(--muted)" }}>
-            {exercise.prompt_vi}
+            {activeEx.prompt_vi}
           </p>
         </div>
 
@@ -522,18 +736,18 @@ export function PopupMode({ activeStage }: PopupModeProps) {
             style={{ backgroundColor: "var(--surface-subtle)" }}
           >
             <GermanAnnotatedText
-              tokens={exercise.annotated_tokens}
+              tokens={activeEx.annotated_tokens}
               showAllArticles={false}
               hideArticles={maskArticles}
-              sentenceDe={exercise.prompt_de}
+              sentenceDe={activeEx.prompt_de}
             />
           </div>
         )}
 
         {hasChoices ? (
           <div className="flex flex-wrap gap-2">
-            {exercise.options.map((opt) => {
-              const selected = answer === opt;
+            {activeEx.options.map((opt) => {
+              const selected = activeAns === opt;
               const lower = opt.toLowerCase();
               const genderCls =
                 lower === "der"
@@ -548,8 +762,22 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                   className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${genderCls || (selected ? "bauhaus-btn-primary" : "bauhaus-btn-secondary")} ${selected && genderCls ? "ring-2 ring-offset-1" : ""}`}
                   key={opt}
                   type="button"
-                  disabled={result !== null}
-                  onClick={() => setAnswer(opt)}
+                  disabled={activeRes !== null}
+                  onClick={() => setActiveAns(opt)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    if (activeRes !== null) {
+                      e.preventDefault();
+                      void loadExercise(target, scopedIds);
+                    } else if (
+                      activeAns.trim() &&
+                      !isSubmitting &&
+                      !isLoading
+                    ) {
+                      e.preventDefault();
+                      void handleSubmitExercise(target);
+                    }
+                  }}
                   aria-pressed={selected}
                 >
                   {opt}
@@ -566,12 +794,22 @@ export function PopupMode({ activeStage }: PopupModeProps) {
               ref={inputRef}
               id="popup-answer"
               type="text"
-              value={answer}
-              disabled={result !== null}
-              onChange={(e) => setAnswer(e.target.value)}
+              value={activeAns}
+              disabled={activeRes !== null}
+              onChange={(e) => setActiveAns(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !result && answer.trim()) {
-                  void handleSubmitExercise();
+                if (e.key !== "Enter") return;
+                if (activeRes !== null && !isLoading) {
+                  e.preventDefault();
+                  void loadExercise(target, scopedIds);
+                } else if (
+                  !activeRes &&
+                  !isSubmitting &&
+                  !isLoading &&
+                  activeAns.trim()
+                ) {
+                  e.preventDefault();
+                  void handleSubmitExercise(target);
                 }
               }}
               placeholder="Type in German..."
@@ -583,35 +821,36 @@ export function PopupMode({ activeStage }: PopupModeProps) {
               }}
             />
             <UmlautBar
+              disabled={activeRes !== null}
               onInsert={(char) =>
-                insertInto(char, answer, setAnswer, inputRef.current)
+                insertInto(char, activeAns, setActiveAns, inputRef.current)
               }
             />
           </div>
         )}
 
-        {result && (
+        {activeRes && (
           <div
-            className={`space-y-1 rounded-md border p-3 text-type-sm ${result.correct ? "status-ok" : "status-err"}`}
+            className={`space-y-1 rounded-md border p-3 text-type-sm ${activeRes.correct ? "status-ok" : "status-err"}`}
             role="status"
           >
             <p className="m-0 flex items-center gap-1.5 font-semibold">
-              {result.correct ? (
+              {activeRes.correct ? (
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               ) : (
                 <XCircle className="h-4 w-4" aria-hidden="true" />
               )}
               <span>
-                {result.correct
+                {activeRes.correct
                   ? "Correct"
-                  : `Expected: ${result.expected_answer}`}
+                  : `Expected: ${activeRes.expected_answer}`}
               </span>
             </p>
             <p className="m-0" style={{ color: "var(--text)" }}>
-              {result.explanation_en}
+              {activeRes.explanation_en}
             </p>
             <p className="m-0" style={{ color: "var(--muted)" }}>
-              {result.explanation_vi}
+              {activeRes.explanation_vi}
             </p>
           </div>
         )}
@@ -620,24 +859,30 @@ export function PopupMode({ activeStage }: PopupModeProps) {
           <button
             className="bauhaus-btn-primary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             type="button"
-            onClick={() => void handleSubmitExercise()}
-            disabled={submitting || result !== null || !answer.trim()}
+            onClick={() => void handleSubmitExercise(target)}
+            disabled={
+              isSubmitting ||
+              isLoading ||
+              activeRes !== null ||
+              !activeAns.trim()
+            }
           >
             Check answer
           </button>
           <button
             className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
             type="button"
-            onClick={() => void loadExercise(scopedIds)}
-            disabled={loading}
+            onClick={() => void loadExercise(target, scopedIds)}
+            disabled={isLoading}
           >
             Next
           </button>
           {scopedIds && (
             <button
-              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
               type="button"
               onClick={handleNextRound}
+              disabled={stageVocab.length <= REQUIRED_WORDS}
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               <span>Next 3 words</span>
@@ -741,7 +986,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
         {mode === "quick" ? (
           <>
             <h1 className="text-type-body font-semibold">Quick 3-word check</h1>
-            {renderExercisePanel()}
+            {renderExercisePanel("quick")}
           </>
         ) : (
           <div className="space-y-4">
@@ -935,34 +1180,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                             ? "Type it once to remember"
                             : "Type it to remember"}
                         </label>
-                        <div className="flex items-center gap-1.5">
-                          <label
-                            htmlFor="popup-rep-target"
-                            className="text-type-sm font-medium whitespace-nowrap"
-                            style={{ color: "var(--muted)" }}
-                          >
-                            Reps
-                          </label>
-                          <select
-                            id="popup-rep-target"
-                            value={repTarget}
-                            onChange={(e) =>
-                              handleChangeRepTarget(Number(e.target.value))
-                            }
-                            className="min-h-11 cursor-pointer rounded-md border px-2 text-type-sm font-medium"
-                            style={{
-                              backgroundColor: "var(--surface)",
-                              borderColor: "var(--border-strong)",
-                              color: "var(--text)",
-                            }}
-                          >
-                            {WRITE_REP_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        {renderRepTargetSelect("popup-rep-target")}
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -1117,6 +1335,14 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                       postStatus === "exact" ||
                       rememberRepCount >= 1
                     : goalReached;
+                const repStatusText =
+                  repTarget === 0
+                    ? rememberRepCount >= 1
+                      ? `Unlimited reps: ${rememberRepCount} logged — keep typing or click "I remember it"`
+                      : 'Unlimited reps: type it at least once to unlock "I remember it"'
+                    : goalReached
+                      ? `Goal reached (${rememberRepCount}/${repTarget}) — press Enter or click "I remember it"`
+                      : `${rememberRepCount} / ${repTarget} reps logged — type ${repTarget - rememberRepCount} more to unlock "I remember it" (or lower Reps above)`;
 
                 return (
                   <div className="space-y-4">
@@ -1223,6 +1449,21 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                           </div>
                         )}
 
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p
+                            role="status"
+                            className="text-type-sm m-0 tabular-nums"
+                            style={{
+                              color: canMarkRemembered
+                                ? "var(--accent)"
+                                : "var(--muted)",
+                            }}
+                          >
+                            {repStatusText}
+                          </p>
+                          {renderRepTargetSelect("popup-remember-rep-target")}
+                        </div>
+
                         {showPostInput && (
                           <div
                             className="space-y-2 border-t pt-3"
@@ -1260,7 +1501,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                                     }
                                   } else if (
                                     !rememberPostTyped.trim() &&
-                                    goalReached
+                                    canMarkRemembered
                                   ) {
                                     e.preventDefault();
                                     void handleRemembered();
@@ -1330,7 +1571,11 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                             onClick={() => void handleRemembered()}
                           >
                             <Check className="h-4 w-4" aria-hidden="true" />
-                            <span>I remember it</span>
+                            <span>
+                              {!canMarkRemembered && repTarget > 1
+                                ? `I remember it (${rememberRepCount}/${repTarget} reps)`
+                                : "I remember it"}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -1420,7 +1665,7 @@ export function PopupMode({ activeStage }: PopupModeProps) {
                 <h1 className="text-type-body font-semibold">
                   Final check on your 3 words
                 </h1>
-                {renderExercisePanel(roundWordIds)}
+                {renderExercisePanel("step3", roundWordIds)}
               </div>
             )}
           </div>

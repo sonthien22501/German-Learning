@@ -86,13 +86,13 @@ def start_exam(conn: sqlite3.Connection, stage: str, mode: str) -> dict[str, Any
 
     stage_templates = list(
         conn.execute(
-            "SELECT * FROM exercise_templates WHERE stage_code = ? AND prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'",
+            "SELECT * FROM exercise_templates WHERE stage_code = ? AND exercise_type != 'speaking_repeat' AND prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'",
             (stage,),
         ).fetchall()
     )
     all_templates = list(
         conn.execute(
-            "SELECT * FROM exercise_templates WHERE prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'"
+            "SELECT * FROM exercise_templates WHERE exercise_type != 'speaking_repeat' AND prompt_en NOT LIKE '%[DE]%' AND prompt_vi NOT LIKE '%[DE]%'"
         ).fetchall()
     )
 

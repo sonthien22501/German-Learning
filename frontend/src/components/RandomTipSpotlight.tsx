@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Pin, RefreshCw } from "lucide-react";
 import { getRandomKnowledge, updateKnowledge } from "../api/client";
 import { GermanAnnotatedText } from "./GermanAnnotatedText";
@@ -31,9 +31,11 @@ export function RandomTipSpotlight({
   const [item, setItem] = useState<KnowledgeItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
+  const tipSeqRef = useRef(0);
 
   const loadTip = useCallback(
     async (excludeId?: string) => {
+      const seq = ++tipSeqRef.current;
       setLoading(true);
       try {
         const next = await getRandomKnowledge({
@@ -41,11 +43,14 @@ export function RandomTipSpotlight({
           category,
           exclude_id: excludeId,
         });
+        if (seq !== tipSeqRef.current) return;
         setItem(next);
       } catch {
         // Keep spotlight silent when unavailable (e.g. empty filter or mocked tests)
       } finally {
-        setLoading(false);
+        if (seq === tipSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [stage, category],

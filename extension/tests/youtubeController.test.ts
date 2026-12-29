@@ -1292,4 +1292,230 @@ describe("YouTubeSubtitleController", () => {
     window.history.replaceState({}, "", originalUrl || "/");
     controller.destroy();
   });
+
+  it("matches macOS Option e.code shortcuts, prevents Alt+ArrowLeft Back, preserves pausedByExtension across word clicks, and closes inspector on disable (#11)", async () => {
+    const originalUrl = window.location.pathname + window.location.search;
+    window.history.replaceState({}, "", "/watch?v=opt-vid");
+    const { player, video, pauseSpy, playSpy, setPaused } = setupYouTubeDom();
+    const onSettingsChange = vi.fn();
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=de","languageCode":"de"}]};</script>`;
+    const json3 = JSON.stringify({
+      events: [{ tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: "Buch" }] }],
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange,
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(json3),
+      sendMessage: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          video_id: "opt-vid",
+          gemini_enabled: false,
+          cues: [
+            {
+              index: 0,
+              start_ms: 1000,
+              end_ms: 4000,
+              text_de: "Buch Tisch",
+              text_en: "Book Table",
+              text_vi: "Sách Bàn",
+              tokens: [
+                {
+                  text: "Buch",
+                  is_noun: true,
+                  lemma: "Buch",
+                  article: "das",
+                  plural: "die Bücher",
+                  omitted_article: true,
+                  grammar_role: "noun",
+                  en: "book",
+                  vi: "sách",
+                },
+                {
+                  text: "Tisch",
+                  is_noun: true,
+                  lemma: "Tisch",
+                  article: "der",
+                  plural: "die Tische",
+                  omitted_article: true,
+                  grammar_role: "noun",
+                  en: "table",
+                  vi: "bàn",
+                },
+              ],
+            },
+          ],
+        },
+      } satisfies BackgroundResponse),
+    });
+
+    controller.start();
+    await controller.handleNavigate("opt-vid");
+    video.dispatchEvent(new Event("timeupdate"));
+
+    // macOS Option+D produces key="∂" with code="KeyD"
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "∂",
+        code: "KeyD",
+        altKey: true,
+        cancelable: true,
+      }),
+    );
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+    controller.applySettings({ ...DEFAULT_SETTINGS, enabled: true });
+
+    // macOS Option+A produces key="å" with code="KeyA"
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "å",
+        code: "KeyA",
+        altKey: true,
+        cancelable: true,
+      }),
+    );
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ showAllArticles: true }),
+    );
+
+    // macOS Option+P produces key="π" with code="KeyP"
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "π",
+        code: "KeyP",
+        altKey: true,
+        cancelable: true,
+      }),
+    );
+    expect(onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ placement: "side" }),
+    );
+
+    // Alt+ArrowLeft MUST preventDefault even when no active cue matches
+    video.currentTime = 99;
+    video.dispatchEvent(new Event("timeupdate"));
+    await controller.handleNavigate("no-cues-yet");
+    const backEv = new KeyboardEvent("keydown", {
+      key: "ArrowLeft",
+      code: "ArrowLeft",
+      altKey: true,
+      cancelable: true,
+    });
+    document.dispatchEvent(backEv);
+    expect(backEv.defaultPrevented).toBe(true);
+
+    // Clicking word A then word B must preserve pausedByExtension = true and resume on Escape
+    await controller.handleNavigate("opt-vid");
+    video.currentTime = 2;
+    video.dispatchEvent(new Event("timeupdate"));
+    setPaused(false);
+    const root = (player.querySelector("[data-dc-overlay]") as HTMLElement)
+      .shadowRoot!;
+    const nouns = root.querySelectorAll(".dc-token-noun");
+    (nouns[0] as HTMLButtonElement).click();
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    (nouns[1] as HTMLButtonElement).click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Disabling extension closes inspector without auto-resuming
+    playSpy.mockClear();
+    setPaused(false);
+    (nouns[0] as HTMLButtonElement).click();
+    controller.applySettings({ ...DEFAULT_SETTINGS, enabled: false });
+    expect(root.querySelector(".dc-popover")).toBeNull();
+    expect(playSpy).not.toHaveBeenCalled();
+
+    window.history.replaceState({}, "", originalUrl || "/");
+    controller.destroy();
+  });
+
+  it("resets offline pill on navigate, downgrades stuck pending cues on enrich failure, and clears empty live captions (#16)", async () => {
+    vi.useFakeTimers();
+    const { player, video } = setupYouTubeDom();
+    const enOnlyHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?lang=en","languageCode":"en","isTranslatable":false}]};</script>`;
+    const enJson3 = JSON.stringify({
+      events: [
+        { tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: "Hello world" }] },
+      ],
+    });
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(enOnlyHtml),
+      fetchTrackText: vi.fn().mockResolvedValue(enJson3),
+      sendMessage: vi.fn().mockResolvedValue({
+        ok: false,
+        offline: true,
+        error: "offline",
+      }),
+      liveDebounceMs: 0,
+    });
+
+    controller.start();
+    await controller.handleNavigate("fail-vid");
+    video.dispatchEvent(new Event("timeupdate"));
+
+    const root = (player.querySelector("[data-dc-overlay]") as HTMLElement)
+      .shadowRoot!;
+    expect(root.querySelector(".dc-offline-pill")).not.toBeNull();
+    expect(root.textContent).not.toContain("Translating to German...");
+
+    // Navigating to next video clears stale offline pill immediately
+    await controller.handleNavigate(null);
+    expect(root.querySelector(".dc-offline-pill")).toBeNull();
+
+    // Empty live caption clears overlay and allows repeating same phrase later
+    const liveSend = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        video_id: "live-repeat",
+        gemini_enabled: false,
+        cues: [makeEnrichedCue("Hallo")],
+      },
+    } satisfies BackgroundResponse);
+    controller.destroy();
+
+    const liveController = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue("<html>no tracks</html>"),
+      fetchTrackText: vi.fn().mockResolvedValue(""),
+      sendMessage: liveSend,
+      liveDebounceMs: 0,
+    });
+    liveController.start();
+    await liveController.handleNavigate("live-repeat");
+
+    const seg = player.querySelector(".ytp-caption-segment") as HTMLElement;
+    const liveRoot = (player.querySelector("[data-dc-overlay]") as HTMLElement)
+      .shadowRoot!;
+    seg.textContent = "Hallo";
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(liveSend).toHaveBeenCalledTimes(1);
+
+    seg.textContent = "";
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(liveRoot.querySelector(".dc-card")).toBeNull();
+
+    seg.textContent = "Hallo";
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(liveSend).toHaveBeenCalledTimes(2);
+
+    liveController.destroy();
+  });
 });

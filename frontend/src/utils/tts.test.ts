@@ -159,4 +159,77 @@ describe("playGermanTts", () => {
     expect(urls[1]).toContain("lang=vi");
     expect(decodeURIComponent(urls[1])).toContain("buổi+tối");
   });
+
+  it("calls previous onEnd when preempted by a new audio request and ignores stale speechSynthesis callbacks", async () => {
+    const firstEnd = vi.fn();
+    const secondEnd = vi.fn();
+    const instances: Array<{
+      onended: (() => void) | null;
+      onerror: (() => void) | null;
+      pause: () => void;
+      play: () => Promise<void>;
+    }> = [];
+
+    globalThis.Audio = class MockAudio {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      pause() {}
+      play() {
+        return Promise.resolve();
+      }
+      constructor() {
+        instances.push(this);
+      }
+    } as unknown as typeof Audio;
+
+    playGermanTts("Erstes Wort", 1.0, { onEnd: firstEnd });
+    playGermanTts("Zweites Wort", 1.0, { onEnd: secondEnd });
+
+    expect(firstEnd).toHaveBeenCalledTimes(1);
+    expect(secondEnd).not.toHaveBeenCalled();
+
+    instances[1].onended?.();
+    expect(secondEnd).toHaveBeenCalledTimes(1);
+
+    // Stale browser speechSynthesis onend should not fire after preemption
+    const synthEnd1 = vi.fn();
+    const synthEnd2 = vi.fn();
+    const capturedUtterances: Array<{
+      onend: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+
+    globalThis.Audio = undefined as unknown as typeof Audio;
+    class MockUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+        capturedUtterances.push(this);
+      }
+    }
+    globalThis.SpeechSynthesisUtterance =
+      MockUtterance as unknown as typeof SpeechSynthesisUtterance;
+    Object.defineProperty(globalThis, "speechSynthesis", {
+      value: {
+        speak: vi.fn(),
+        cancel: vi.fn(),
+        getVoices: () => [],
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    playGermanTts("Alt", 1.0, { onEnd: synthEnd1 });
+    playGermanTts("Neu", 1.0, { onEnd: synthEnd2 });
+
+    expect(synthEnd1).toHaveBeenCalledTimes(1);
+    capturedUtterances[0].onend?.();
+    expect(synthEnd1).toHaveBeenCalledTimes(1);
+    capturedUtterances[1].onend?.();
+    expect(synthEnd2).toHaveBeenCalledTimes(1);
+  });
 });

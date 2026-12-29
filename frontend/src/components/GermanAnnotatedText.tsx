@@ -79,11 +79,17 @@ export function GermanAnnotatedText({
   const containerRef = useRef<HTMLDivElement>(null);
   const lookupCacheRef = useRef<Map<string, WordLookupResponse>>(new Map());
   const lookupSeqRef = useRef(0);
+  const activeTokensRef = useRef<AnnotatedToken[]>(tokens);
 
   const effectiveSentenceDe = useMemo(
     () => sentenceDe ?? buildSentence(tokens),
     [sentenceDe, tokens],
   );
+
+  useEffect(() => {
+    activeTokensRef.current = tokens;
+    setActiveIndex(null);
+  }, [tokens]);
 
   useEffect(() => {
     if (activeIndex === null) return;
@@ -108,7 +114,10 @@ export function GermanAnnotatedText({
     };
   }, [activeIndex]);
 
-  const activeToken = activeIndex !== null ? tokens[activeIndex] : null;
+  const activeToken =
+    activeIndex !== null && activeTokensRef.current === tokens
+      ? tokens[activeIndex]
+      : null;
 
   useEffect(() => {
     lookupSeqRef.current += 1;
@@ -134,7 +143,7 @@ export function GermanAnnotatedText({
     const queryWord = activeToken.is_noun
       ? activeToken.lemma || activeToken.text
       : activeToken.text;
-    const cacheKey = queryWord.trim();
+    const cacheKey = `${queryWord.trim()}::${sentenceDe ?? ""}`;
     const cached = lookupCacheRef.current.get(cacheKey);
     if (cached) {
       setLookupLoading(false);

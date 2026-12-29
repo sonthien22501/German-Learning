@@ -162,6 +162,9 @@ export interface HabitQuizCard {
   example_en: string;
   example_vi: string;
   prompt: string;
+  prompt_de?: string;
+  explanation_en?: string;
+  explanation_vi?: string;
   options: string[];
   correct_answer: string;
   stage_code?: string;

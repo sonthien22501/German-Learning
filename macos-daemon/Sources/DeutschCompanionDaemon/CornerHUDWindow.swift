@@ -25,6 +25,16 @@ final class CornerHUDWindow: NSPanel {
 
         setupViews()
         anchorBottomRight(size: NSSize(width: 260, height: 36))
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleScreenParametersChanged),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleScreenParametersChanged() {
+        anchorBottomRight(size: frame.size)
     }
 
     private func setupViews() {

@@ -386,7 +386,38 @@ export class DistractionGate {
   private correctCount = 0;
   private bypassCooldownUntil = 0;
   private feedback: { ok: boolean; text: string; picked: string } | null = null;
+  private triggering = false;
   private destroyed = false;
+
+  private readonly onGateHostKey = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (
+      e.key === "Shift" ||
+      e.key === "Control" ||
+      e.key === "Alt" ||
+      e.key === "Meta"
+    ) {
+      return;
+    }
+    e.stopPropagation();
+  };
+
+  private readonly onGateWindowKey = (e: KeyboardEvent) => {
+    if (!this.hostEl) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (
+      e.key === "Shift" ||
+      e.key === "Control" ||
+      e.key === "Alt" ||
+      e.key === "Meta"
+    ) {
+      return;
+    }
+    if (e.target === this.hostEl || e.composedPath?.().includes(this.hostEl)) {
+      return;
+    }
+    e.stopPropagation();
+  };
 
   constructor(deps: DistractionGateDeps) {
     this.deps = deps;
@@ -492,41 +523,45 @@ export class DistractionGate {
   }
 
   async triggerNow(): Promise<void> {
-    if (this.destroyed || this.hostEl !== null) return;
-
-    this.pausePageVideos();
-    this.bypassCooldownUntil = await this.deps.loadLocal<number>(
-      BYPASS_COOLDOWN_STORAGE_KEY,
-      0,
-    );
-
-    let cards: HabitQuizCard[] = [];
+    if (this.destroyed || this.triggering || this.hostEl !== null) return;
+    this.triggering = true;
     try {
-      const res = await this.deps.sendMessage({
-        type: "FETCH_HABIT_QUIZ",
-        backendUrl: this.settings.backendUrl,
-        limit: 2,
-      });
-      if (res.ok) {
-        const data = res.data as HabitQuizResponse;
-        if (Array.isArray(data.cards) && data.cards.length > 0) {
-          cards = data.cards.slice(0, 2);
+      this.pausePageVideos();
+      this.bypassCooldownUntil = await this.deps.loadLocal<number>(
+        BYPASS_COOLDOWN_STORAGE_KEY,
+        0,
+      );
+
+      let cards: HabitQuizCard[] = [];
+      try {
+        const res = await this.deps.sendMessage({
+          type: "FETCH_HABIT_QUIZ",
+          backendUrl: this.settings.backendUrl,
+          limit: 2,
+        });
+        if (res.ok) {
+          const data = res.data as HabitQuizResponse;
+          if (Array.isArray(data.cards) && data.cards.length > 0) {
+            cards = data.cards.slice(0, 2);
+          }
         }
+      } catch {
+        // Fall back to offline survival deck
       }
-    } catch {
-      // Fall back to offline survival deck
-    }
 
-    if (cards.length < 2) {
-      cards = buildOfflineQuizCards(2);
-    }
+      if (cards.length < 2) {
+        cards = buildOfflineQuizCards(2);
+      }
 
-    if (this.destroyed) return;
-    this.cards = cards;
-    this.cardIndex = 0;
-    this.correctCount = 0;
-    this.feedback = null;
-    this.mountModal();
+      if (this.destroyed) return;
+      this.cards = cards;
+      this.cardIndex = 0;
+      this.correctCount = 0;
+      this.feedback = null;
+      this.mountModal();
+    } finally {
+      this.triggering = false;
+    }
   }
 
   private pausePageVideos(): void {
@@ -547,8 +582,14 @@ export class DistractionGate {
       clearTimeout(this.advanceTimer);
       this.advanceTimer = null;
     }
-    this.hostEl?.remove();
-    this.hostEl = null;
+    this.deps.win.removeEventListener("keydown", this.onGateWindowKey, true);
+    this.deps.win.removeEventListener("keyup", this.onGateWindowKey, true);
+    if (this.hostEl) {
+      this.hostEl.removeEventListener("keydown", this.onGateHostKey);
+      this.hostEl.removeEventListener("keyup", this.onGateHostKey);
+      this.hostEl.remove();
+      this.hostEl = null;
+    }
   }
 
   private async unlockPass(
@@ -585,6 +626,10 @@ export class DistractionGate {
     const host = this.deps.doc.createElement("div");
     host.setAttribute("data-dc-gate", "true");
     host.attachShadow({ mode: "open" });
+    host.addEventListener("keydown", this.onGateHostKey);
+    host.addEventListener("keyup", this.onGateHostKey);
+    this.deps.win.addEventListener("keydown", this.onGateWindowKey, true);
+    this.deps.win.addEventListener("keyup", this.onGateWindowKey, true);
     this.hostEl = host;
     this.deps.doc.documentElement.appendChild(host);
     this.renderModal();
@@ -635,47 +680,70 @@ export class DistractionGate {
     const cardBox = this.deps.doc.createElement("div");
     cardBox.className = "dc-gate-card";
 
-    const wordRow = this.deps.doc.createElement("div");
-    wordRow.className = "dc-gate-word-row";
+    const isAnswered = Boolean(this.feedback?.ok);
+    const hideLemma = card.prompt_type === "chunk_mc" && !isAnswered;
+    const hideArticle =
+      (card.prompt_type === "article_mc" || card.prompt_type === "chunk_mc") &&
+      !isAnswered;
+    const hideUnmaskedExample =
+      (card.prompt_type === "chunk_mc" || card.prompt_type === "article_mc") &&
+      !isAnswered;
 
-    const term = this.deps.doc.createElement("div");
-    term.className = "dc-gate-term";
-    const hideArticle = card.prompt_type === "article_mc" && !this.feedback?.ok;
-    if (card.article && !hideArticle) {
-      const art = this.deps.doc.createElement("span");
-      art.className = `dc-gate-art dc-art-${card.article}`;
-      art.textContent = card.article;
-      term.appendChild(art);
+    if (!hideLemma) {
+      const wordRow = this.deps.doc.createElement("div");
+      wordRow.className = "dc-gate-word-row";
+
+      const term = this.deps.doc.createElement("div");
+      term.className = "dc-gate-term";
+      if (card.article && !hideArticle) {
+        const art = this.deps.doc.createElement("span");
+        art.className = `dc-gate-art dc-art-${card.article}`;
+        art.textContent = card.article;
+        term.appendChild(art);
+      }
+      const lemma = this.deps.doc.createElement("span");
+      lemma.className = "dc-gate-lemma";
+      lemma.textContent = card.lemma;
+      term.appendChild(lemma);
+      wordRow.appendChild(term);
+
+      if (!hideArticle) {
+        const listenBtn = this.deps.doc.createElement("button");
+        listenBtn.type = "button";
+        listenBtn.className = "dc-gate-listen";
+        listenBtn.appendChild(createSpeakerSvg(this.deps.doc));
+        const listenLabel = this.deps.doc.createElement("span");
+        listenLabel.textContent = "Listen";
+        listenBtn.appendChild(listenLabel);
+        listenBtn.addEventListener("click", () => {
+          void speakGermanWithFallback(speakPhrase, 1.0, {
+            sendMessage: this.deps.sendMessage,
+            backendUrl: this.settings.backendUrl,
+            playAudioBase64: this.deps.playAudioBase64,
+          });
+        });
+        wordRow.appendChild(listenBtn);
+      }
+      cardBox.appendChild(wordRow);
     }
-    const lemma = this.deps.doc.createElement("span");
-    lemma.className = "dc-gate-lemma";
-    lemma.textContent = card.lemma;
-    term.appendChild(lemma);
-    wordRow.appendChild(term);
-
-    const listenBtn = this.deps.doc.createElement("button");
-    listenBtn.type = "button";
-    listenBtn.className = "dc-gate-listen";
-    listenBtn.appendChild(createSpeakerSvg(this.deps.doc));
-    const listenLabel = this.deps.doc.createElement("span");
-    listenLabel.textContent = "Listen";
-    listenBtn.appendChild(listenLabel);
-    listenBtn.addEventListener("click", () => {
-      void speakGermanWithFallback(speakPhrase, 1.0, {
-        sendMessage: this.deps.sendMessage,
-        backendUrl: this.settings.backendUrl,
-        playAudioBase64: this.deps.playAudioBase64,
-      });
-    });
-    wordRow.appendChild(listenBtn);
-    cardBox.appendChild(wordRow);
 
     const prompt = this.deps.doc.createElement("p");
     prompt.className = "dc-gate-prompt";
     prompt.textContent = card.prompt;
     cardBox.appendChild(prompt);
 
-    if (card.example_de) {
+    if (
+      card.prompt_de &&
+      (hideUnmaskedExample ||
+        (!isAnswered && card.prompt_type !== "meaning_mc"))
+    ) {
+      const promptDe = this.deps.doc.createElement("p");
+      promptDe.className = "dc-gate-example dc-gate-prompt-de";
+      promptDe.textContent = card.prompt_de;
+      cardBox.appendChild(promptDe);
+    }
+
+    if (card.example_de && (!hideUnmaskedExample || isAnswered)) {
       const ex = this.deps.doc.createElement("p");
       ex.className = "dc-gate-example";
       ex.textContent = card.example_de;
@@ -721,7 +789,7 @@ export class DistractionGate {
           this.feedback = {
             ok: false,
             picked: option,
-            text: `Try again — "${speakPhrase}" means "${card.en}"${card.vi ? ` (${card.vi})` : ""}. Tap the right answer to continue.`,
+            text: "Try again — tap the right answer to continue.",
           };
           this.renderModal();
         }

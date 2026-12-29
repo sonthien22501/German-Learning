@@ -280,6 +280,7 @@ export interface TickerItem {
   example_en: string;
   example_vi: string;
   tip?: TickerTip | null;
+  words_completed_since_snooze?: number;
 }
 
 export interface SnoozeResponse {
@@ -575,6 +576,7 @@ export interface ImmersionPromoteRequest {
   words?: Array<{ lemma: string; article?: string }>;
   top_n?: number;
   stage_code?: string;
+  video_id?: string;
 }
 
 export interface ImmersionPromoteResponse {

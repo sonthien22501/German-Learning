@@ -159,6 +159,7 @@ export class YouTubeSubtitleController {
   private enrichedIndices = new Set<number>();
   private indexToPos = new Map<number, number>();
   private navGeneration = 0;
+  private isInspectingWord = false;
   private pausedByExtension = false;
   private liveObserver: MutationObserver | null = null;
   private pendingLiveObserverGen: number | null = null;
@@ -193,20 +194,21 @@ export class YouTubeSubtitleController {
       return;
     }
 
+    const code = e.code;
     const key = e.key.toLowerCase();
-    if (key === "d") {
+    if (code === "KeyD" || (!code && key === "d")) {
       e.preventDefault();
       this.updateAndEmitSettings({
         ...this.settings,
         enabled: !this.settings.enabled,
       });
-    } else if (key === "a") {
+    } else if (code === "KeyA" || (!code && key === "a")) {
       e.preventDefault();
       this.updateAndEmitSettings({
         ...this.settings,
         showAllArticles: !this.settings.showAllArticles,
       });
-    } else if (key === "p") {
+    } else if (code === "KeyP" || (!code && key === "p")) {
       e.preventDefault();
       const order: SubtitlePlacement[] = ["below", "side", "overlay"];
       const next =
@@ -215,8 +217,14 @@ export class YouTubeSubtitleController {
         ...this.settings,
         placement: next,
       });
-    } else if (e.key === "ArrowLeft") {
-      if (this.replayCurrentCue()) {
+    } else if (code === "ArrowLeft" || (!code && e.key === "ArrowLeft")) {
+      if (
+        this.settings.enabled &&
+        parseVideoIdFromLocation(this.deps.win.location)
+      ) {
+        e.preventDefault();
+        this.replayCurrentCue();
+      } else if (this.replayCurrentCue()) {
         e.preventDefault();
       }
     }
@@ -262,6 +270,11 @@ export class YouTubeSubtitleController {
 
   applySettings(settings: ExtensionSettings): void {
     this.settings = { ...settings };
+    if (!this.settings.enabled) {
+      this.isInspectingWord = false;
+      this.pausedByExtension = false;
+      this.overlay?.closeInspector();
+    }
     this.overlay?.updateSettings(this.settings);
     this.syncMountPlacement();
     this.syncNativeCaptionVisibility();
@@ -282,7 +295,9 @@ export class YouTubeSubtitleController {
     this.pendingLiveObserverGen = null;
     this.stopLiveObserver();
     this.clearNoSubsTimer();
+    this.isInspectingWord = false;
     this.pausedByExtension = false;
+    this.overlay?.setOffline(false);
     this.overlay?.closeInspector();
     this.overlay?.setStudyMode(null);
     this.overlay?.clearHistory();
@@ -417,22 +432,49 @@ export class YouTubeSubtitleController {
       );
       if (pendingBatch.length === 0) continue;
 
-      const response = await this.deps.sendMessage({
-        type: "ENRICH_CUES",
-        backendUrl: this.settings.backendUrl,
-        videoId,
-        videoTitle: this.getCleanVideoTitle(),
-        includeTranslations: true,
-        cues: pendingBatch,
-      });
+      let response: BackgroundResponse;
+      try {
+        response = await this.deps.sendMessage({
+          type: "ENRICH_CUES",
+          backendUrl: this.settings.backendUrl,
+          videoId,
+          videoTitle: this.getCleanVideoTitle(),
+          includeTranslations: true,
+          cues: pendingBatch,
+        });
+      } catch {
+        if (this.destroyed || gen !== this.navGeneration) return;
+        this.downgradePendingCues();
+        break;
+      }
       if (this.destroyed || gen !== this.navGeneration) return;
 
       if (response.ok) {
         this.applyEnrichedResponse(response.data as EnrichResponse);
-      } else if (response.offline) {
-        this.overlay?.setOffline(true);
+      } else {
+        if (response.offline) {
+          this.overlay?.setOffline(true);
+        }
+        this.downgradePendingCues();
         break;
       }
+    }
+  }
+
+  private downgradePendingCues(): void {
+    let changed = false;
+    for (let i = 0; i < this.cues.length; i += 1) {
+      if (this.cues[i].translation_source === "pending") {
+        this.cues[i] = {
+          ...this.cues[i],
+          translation_source: "translation_unavailable",
+        };
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.activeCueIndex = -1;
+      this.syncActiveCue();
     }
   }
 
@@ -788,6 +830,8 @@ export class YouTubeSubtitleController {
   }
 
   private handleTokenInspect(): void {
+    if (this.isInspectingWord) return;
+    this.isInspectingWord = true;
     if (!this.settings.autoPauseOnLookup || !this.video) return;
     if (!this.video.paused) {
       this.pausedByExtension = true;
@@ -798,6 +842,7 @@ export class YouTubeSubtitleController {
   }
 
   private handleInspectorClose(): void {
+    this.isInspectingWord = false;
     if (!this.pausedByExtension || !this.video) return;
     this.pausedByExtension = false;
     void this.video.play();
@@ -970,7 +1015,15 @@ export class YouTubeSubtitleController {
           .map((el) => el.textContent?.trim() ?? "")
           .filter(Boolean);
         const liveText = normalizeLiveCaptionText(segments.join(" "));
-        if (!liveText || liveText === this.lastLiveText) return;
+        if (!liveText) {
+          if (this.lastLiveText) {
+            this.lastLiveText = "";
+            this.liveRequestSeq += 1;
+            this.overlay?.renderCue(null);
+          }
+          return;
+        }
+        if (liveText === this.lastLiveText) return;
         this.lastLiveText = liveText;
         this.clearNoSubsTimer();
 

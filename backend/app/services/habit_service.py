@@ -341,7 +341,7 @@ def complete_habit_quiz(
         if exists is None:
             continue
         _update_sm2(conn, "user_vocab_mastery", "vocab_id", vid, True)
-        record_word_encounter(conn, vocab_id=vid, source="habit", commit=False)
+        record_word_encounter(conn, vocab_id=vid, source=source, commit=False)
         updated_count += 1
 
     credit = max(0, int(correct_count))

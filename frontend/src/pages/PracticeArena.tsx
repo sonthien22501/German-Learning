@@ -107,11 +107,13 @@ export function PracticeArena({
   const [sessionCorrect, setSessionCorrect] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const submittedSpeakingIdRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const hasFocusVocab = Boolean(focusVocabIds && focusVocabIds.length > 0);
   const focusVocabKey = hasFocusVocab ? focusVocabIds!.join(",") : "";
 
   const loadNext = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     setResult(null);
@@ -135,11 +137,15 @@ export function PracticeArena({
             types,
             effectiveSource,
           );
+      if (seq !== loadSeqRef.current) return;
       setExercise(next);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load exercise.");
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [activeStage, selectedType, effectiveSource, focusVocabKey]);
 
@@ -164,7 +170,16 @@ export function PracticeArena({
   }
 
   async function handleSubmit() {
-    if (!exercise || result !== null || !answer.trim()) return;
+    if (
+      !exercise ||
+      submitting ||
+      loading ||
+      result !== null ||
+      !answer.trim()
+    ) {
+      return;
+    }
+    const seq = loadSeqRef.current;
     setSubmitting(true);
     setError(null);
     try {
@@ -175,16 +190,20 @@ export function PracticeArena({
         vocab_id: exercise.vocab_id,
         answer: answer.trim(),
       });
+      if (seq !== loadSeqRef.current) return;
       setResult(res);
       setSessionCount((c) => c + 1);
       if (res.correct) setSessionCorrect((c) => c + 1);
       onExerciseCompleted?.(res.correct);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(
         err instanceof Error ? err.message : "Could not submit your answer.",
       );
     } finally {
-      setSubmitting(false);
+      if (seq === loadSeqRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -364,12 +383,21 @@ export function PracticeArena({
       )}
 
       {error && (
-        <p
+        <div
           role="alert"
-          className="status-err m-0 rounded-md border px-4 py-3 text-type-sm"
+          className="status-err flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3 text-type-sm"
         >
-          {error}
-        </p>
+          <span>{error}</span>
+          {!exercise && !loading && (
+            <button
+              type="button"
+              className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+              onClick={() => void loadNext()}
+            >
+              Retry
+            </button>
+          )}
+        </div>
       )}
 
       {loading && !exercise && (
@@ -432,37 +460,70 @@ export function PracticeArena({
           </div>
 
           {exercise.exercise_type === "speaking_repeat" ? (
-            <SpeakingLab
-              targetText={exercise.prompt_de}
-              onResult={(res) => {
-                if (submittedSpeakingIdRef.current === exercise.exercise_id) {
-                  return;
-                }
-                submittedSpeakingIdRef.current = exercise.exercise_id;
-                const passed = res.overall_score >= 60;
-                setSessionCount((c) => c + 1);
-                if (passed) setSessionCorrect((c) => c + 1);
-                onExerciseCompleted?.(passed);
-                void submitExercise({
-                  exercise_id: exercise.exercise_id,
-                  question_hash: exercise.question_hash,
-                  concept_id: exercise.concept_id,
-                  vocab_id: exercise.vocab_id,
-                  answer: passed ? exercise.prompt_de : res.transcript || "",
-                })
-                  .then((submitted) => {
-                    setResult(submitted);
+            <div className="space-y-4">
+              <SpeakingLab
+                targetText={exercise.prompt_de}
+                onResult={(res) => {
+                  if (submittedSpeakingIdRef.current === exercise.exercise_id) {
+                    return;
+                  }
+                  const seq = loadSeqRef.current;
+                  submittedSpeakingIdRef.current = exercise.exercise_id;
+                  const passed = res.overall_score >= 60;
+                  void submitExercise({
+                    exercise_id: exercise.exercise_id,
+                    question_hash: exercise.question_hash,
+                    concept_id: exercise.concept_id,
+                    vocab_id: exercise.vocab_id,
+                    answer: passed ? exercise.prompt_de : res.transcript || "",
                   })
-                  .catch((err) => {
-                    submittedSpeakingIdRef.current = null;
-                    setError(
-                      err instanceof Error
-                        ? err.message
-                        : "Could not record speaking score.",
-                    );
-                  });
-              }}
-            />
+                    .then((submitted) => {
+                      if (seq !== loadSeqRef.current) return;
+                      setSessionCount((c) => c + 1);
+                      if (passed) setSessionCorrect((c) => c + 1);
+                      setResult(submitted);
+                      onExerciseCompleted?.(passed);
+                    })
+                    .catch((err) => {
+                      if (seq !== loadSeqRef.current) return;
+                      submittedSpeakingIdRef.current = null;
+                      setError(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not record speaking score.",
+                      );
+                    });
+                }}
+              />
+              {result && (
+                <div
+                  className={`space-y-2 rounded-lg border p-4 ${result.correct ? "status-ok" : "status-err"}`}
+                  role="status"
+                >
+                  <div className="flex items-center gap-2 font-semibold">
+                    {result.correct ? (
+                      <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                    ) : (
+                      <XCircle className="h-5 w-5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {result.correct
+                        ? "Speaking check recorded"
+                        : `Target: ${result.expected_answer}`}
+                    </span>
+                  </div>
+                  <p
+                    className="text-type-sm m-0"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    Next review in {result.next_review_days} day(s)
+                    {result.variant_queued
+                      ? ". A fresh variant is queued for this concept."
+                      : "."}
+                  </p>
+                </div>
+              )}
+            </div>
           ) : (
             <>
               {!hidePromptDe && (
@@ -489,9 +550,10 @@ export function PracticeArena({
                     const selected = answer === opt;
                     return (
                       <button
-                        className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-5 text-type-body font-semibold ${getArticleOptionClass(opt, selected)}`}
+                        className={`ui-transition min-h-11 min-w-16 shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-5 text-type-body font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${getArticleOptionClass(opt, selected)}`}
                         key={opt}
                         type="button"
+                        disabled={result !== null}
                         onClick={() => setAnswer(opt)}
                         aria-pressed={selected}
                       >
@@ -507,9 +569,10 @@ export function PracticeArena({
                   <div className="flex flex-wrap gap-2">
                     {exercise.options.map((word, idx) => (
                       <button
-                        className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium"
+                        className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
                         key={`${word}-${idx}`}
                         type="button"
+                        disabled={result !== null}
                         onClick={() =>
                           setAnswer((prev) =>
                             prev.trim() ? `${prev.trim()} ${word}` : word,
@@ -520,8 +583,9 @@ export function PracticeArena({
                       </button>
                     ))}
                     <button
-                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
                       type="button"
+                      disabled={result !== null}
                       onClick={() => setAnswer("")}
                     >
                       <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -545,21 +609,31 @@ export function PracticeArena({
                     id="practice-answer"
                     type="text"
                     value={answer}
+                    disabled={result !== null}
                     onChange={(e) => setAnswer(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !result && answer.trim()) {
+                      if (
+                        e.key === "Enter" &&
+                        !submitting &&
+                        !loading &&
+                        result === null &&
+                        answer.trim()
+                      ) {
                         void handleSubmit();
                       }
                     }}
                     placeholder="Type in German..."
-                    className="w-full rounded-md border px-3.5 py-2.5 text-type-body"
+                    className="w-full rounded-md border px-3.5 py-2.5 text-type-body disabled:opacity-60"
                     style={{
                       backgroundColor: "var(--surface)",
                       borderColor: "var(--border-strong)",
                       color: "var(--text)",
                     }}
                   />
-                  <UmlautBar onInsert={handleInsertUmlaut} />
+                  <UmlautBar
+                    onInsert={handleInsertUmlaut}
+                    disabled={result !== null}
+                  />
                 </div>
               )}
 

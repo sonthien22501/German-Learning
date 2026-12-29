@@ -86,6 +86,7 @@ export function SpeakingLab({
   const chunksRef = useRef<BlobPart[]>([]);
   const spokenInputRef = useRef<HTMLInputElement>(null);
   const userAudioUrlRef = useRef<string | null>(null);
+  const evalSeqRef = useRef(0);
 
   const hasBrowserSpeech = getSpeechRecognitionCtor() !== null;
 
@@ -94,10 +95,14 @@ export function SpeakingLab({
   }, [userAudioUrl]);
 
   useEffect(() => {
+    evalSeqRef.current += 1;
+    setEvaluating(false);
     if (
       mediaRecorderRef.current &&
       mediaRecorderRef.current.state !== "inactive"
     ) {
+      mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.ondataavailable = null;
       mediaRecorderRef.current.stop();
     }
     if (recognitionRef.current) {
@@ -120,13 +125,17 @@ export function SpeakingLab({
 
   useEffect(() => {
     return () => {
+      evalSeqRef.current += 1;
       if (userAudioUrlRef.current) {
         URL.revokeObjectURL(userAudioUrlRef.current);
+        userAudioUrlRef.current = null;
       }
       if (
         mediaRecorderRef.current &&
         mediaRecorderRef.current.state !== "inactive"
       ) {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.ondataavailable = null;
         mediaRecorderRef.current.stop();
       }
       if (recognitionRef.current) {
@@ -221,11 +230,13 @@ export function SpeakingLab({
         const blob = new Blob(chunksRef.current, {
           type: recorder.mimeType || "audio/webm",
         });
-        if (userAudioUrl) {
-          URL.revokeObjectURL(userAudioUrl);
+        if (userAudioUrlRef.current) {
+          URL.revokeObjectURL(userAudioUrlRef.current);
         }
+        const nextUrl = URL.createObjectURL(blob);
+        userAudioUrlRef.current = nextUrl;
         setUserBlob(blob);
-        setUserAudioUrl(URL.createObjectURL(blob));
+        setUserAudioUrl(nextUrl);
         stream.getTracks().forEach((track) => track.stop());
       };
       mediaRecorderRef.current = recorder;
@@ -239,6 +250,7 @@ export function SpeakingLab({
   }
 
   async function handleEvaluate() {
+    if (recording || evaluating) return;
     const cleanedTarget = targetText.trim();
     if (!cleanedTarget) {
       setError("Enter a German target sentence first.");
@@ -248,6 +260,7 @@ export function SpeakingLab({
       setError("Record your voice or type what you spoke before evaluating.");
       return;
     }
+    const seq = ++evalSeqRef.current;
     setEvaluating(true);
     setError(null);
     try {
@@ -257,10 +270,12 @@ export function SpeakingLab({
         audio: userBlob ?? undefined,
         filename: userBlob ? getRecordingFilename(userBlob) : undefined,
       });
+      if (seq !== evalSeqRef.current) return;
       setAsrUnavailable(false);
       setResult(res);
       onResult?.(res);
     } catch (err) {
+      if (seq !== evalSeqRef.current) return;
       if (err instanceof ApiError && err.status === 503) {
         setAsrUnavailable(true);
         setResult(null);
@@ -277,7 +292,9 @@ export function SpeakingLab({
         );
       }
     } finally {
-      setEvaluating(false);
+      if (seq === evalSeqRef.current) {
+        setEvaluating(false);
+      }
     }
   }
 
@@ -465,7 +482,7 @@ export function SpeakingLab({
             className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
             type="button"
             onClick={() => void handleEvaluate()}
-            disabled={evaluating}
+            disabled={evaluating || recording}
           >
             <span>{evaluating ? "Evaluating..." : "Evaluate speech"}</span>
           </button>

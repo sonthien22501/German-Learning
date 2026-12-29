@@ -13,7 +13,7 @@ from typing import Any
 from app.services.gemini_client import GeminiClient
 
 _WORD_RE = re.compile(r"[A-Za-zÄÖÜäöüß]+")
-MAX_TTS_CHARS = 300
+MAX_TTS_CHARS = 1200
 
 
 def whisper_available() -> bool:

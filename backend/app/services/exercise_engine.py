@@ -540,6 +540,25 @@ def _pick_static_template(
     return concept, chosen
 
 
+def _pick_vocab_concept(
+    conn: sqlite3.Connection,
+    stage: str,
+    concept_rows: list[sqlite3.Row],
+) -> dict[str, Any]:
+    """Pick the stage's article/noun concept for vocab drills instead of a random grammar rule."""
+    if not concept_rows:
+        return _fetch_concept(conn, "a11_articles")
+    for row in concept_rows:
+        cid = str(row["id"] or "").lower()
+        if cid == "a11_articles" or cid.endswith("_articles"):
+            return dict(row)
+    for row in concept_rows:
+        haystack = f"{row['id']} {row['title_de']} {row['title_en']}".lower()
+        if "artikel" in haystack or "article" in haystack or "noun" in haystack:
+            return dict(row)
+    return dict(concept_rows[0])
+
+
 def get_next_exercise(
     conn: sqlite3.Connection,
     stage: str = "A1.1",
@@ -566,11 +585,7 @@ def get_next_exercise(
                 "SELECT * FROM grammar_concepts WHERE stage_code = ? ORDER BY order_index",
                 (stage,),
             ).fetchall()
-            concept = (
-                dict(rng.choice(concept_rows))
-                if concept_rows
-                else _fetch_concept(conn, "a11_articles")
-            )
+            concept = _pick_vocab_concept(conn, stage, concept_rows)
             spec = _build_dynamic_variant(
                 conn,
                 stage,
@@ -593,11 +608,7 @@ def get_next_exercise(
                 "SELECT * FROM grammar_concepts WHERE stage_code = ? ORDER BY order_index",
                 (stage,),
             ).fetchall()
-            concept = (
-                dict(rng.choice(concept_rows))
-                if concept_rows
-                else _fetch_concept(conn, "a11_articles")
-            )
+            concept = _pick_vocab_concept(conn, stage, concept_rows)
             spec = _build_dynamic_variant(
                 conn,
                 stage,
@@ -689,9 +700,12 @@ def get_next_exercise(
         "SELECT * FROM grammar_concepts WHERE stage_code = ? ORDER BY order_index",
         (stage,),
     ).fetchall()
-    concept = (
-        dict(rng.choice(concept_rows)) if concept_rows else _fetch_concept(conn, "a11_articles")
-    )
+    if allowed_types and allowed_types <= {"article_gender"}:
+        concept = _pick_vocab_concept(conn, stage, concept_rows)
+    else:
+        concept = (
+            dict(rng.choice(concept_rows)) if concept_rows else _fetch_concept(conn, "a11_articles")
+        )
 
     if gemini and gemini.is_enabled():
         excluded_prompts = [
@@ -832,48 +846,59 @@ def submit_exercise(conn: sqlite3.Connection, payload: dict[str, Any]) -> dict[s
         vocab_id = vocab_id or tmpl["vocab_id"]
 
     is_correct = normalize_german_answer(user_answer) == normalize_german_answer(expected_answer)
+    already_answered = hist is not None and bool(hist["answered_at"])
     now_iso = _iso_now()
 
-    if hist is not None:
-        conn.execute(
-            """
-            UPDATE exercise_history
-            SET user_answer = ?, correct = ?, answered_at = ?
-            WHERE id = ?
-            """,
-            (user_answer, 1 if is_correct else 0, now_iso, hist["id"]),
-        )
-
-    next_review_days = 1.0
-    if concept_id:
-        next_review_days = _update_sm2(
-            conn, "user_concept_mastery", "concept_id", concept_id, is_correct
-        )
-    if vocab_id:
-        _update_sm2(conn, "user_vocab_mastery", "vocab_id", vocab_id, is_correct)
-
     variant_queued = False
-    if not is_correct and concept_id:
-        conn.execute(
-            """
-            INSERT INTO pending_remediation (concept_id, stage_code, failed_hash, created_at, resolved)
-            VALUES (?, ?, ?, ?, 0)
-            """,
-            (concept_id, stage_code, question_hash, now_iso),
-        )
-        variant_queued = True
-    elif is_correct:
-        conn.execute(
-            """
-            UPDATE daemon_state
-            SET words_completed_since_snooze = words_completed_since_snooze + 1,
-                updated_at = ?
-            WHERE id = 1
-            """,
-            (now_iso,),
-        )
+    if already_answered:
+        next_review_days = 1.0
+        if concept_id:
+            mastery_row = conn.execute(
+                "SELECT interval_days FROM user_concept_mastery WHERE concept_id = ?",
+                (concept_id,),
+            ).fetchone()
+            if mastery_row is not None:
+                next_review_days = float(mastery_row["interval_days"])
+    else:
+        if hist is not None:
+            conn.execute(
+                """
+                UPDATE exercise_history
+                SET user_answer = ?, correct = ?, answered_at = ?
+                WHERE id = ?
+                """,
+                (user_answer, 1 if is_correct else 0, now_iso, hist["id"]),
+            )
 
-    conn.commit()
+        next_review_days = 1.0
+        if concept_id:
+            next_review_days = _update_sm2(
+                conn, "user_concept_mastery", "concept_id", concept_id, is_correct
+            )
+        if vocab_id:
+            _update_sm2(conn, "user_vocab_mastery", "vocab_id", vocab_id, is_correct)
+
+        if not is_correct and concept_id:
+            conn.execute(
+                """
+                INSERT INTO pending_remediation (concept_id, stage_code, failed_hash, created_at, resolved)
+                VALUES (?, ?, ?, ?, 0)
+                """,
+                (concept_id, stage_code, question_hash, now_iso),
+            )
+            variant_queued = True
+        elif is_correct:
+            conn.execute(
+                """
+                UPDATE daemon_state
+                SET words_completed_since_snooze = words_completed_since_snooze + 1,
+                    updated_at = ?
+                WHERE id = 1
+                """,
+                (now_iso,),
+            )
+
+        conn.commit()
 
     concept = _fetch_concept(conn, concept_id or "a11_articles")
     solution_text = (

@@ -82,6 +82,10 @@ export function App() {
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [roadmapKey, setRoadmapKey] = useState(0);
   const [speakingTarget, setSpeakingTarget] = useState(SPEAKING_SAMPLES[0]);
+  const [learnBatchAdvance, setLearnBatchAdvance] = useState(0);
+  const [textbooksInitialView, setTextbooksInitialView] = useState<
+    "pdfs" | "resources"
+  >("pdfs");
 
   useEffect(() => {
     applyThemePreference(theme);
@@ -216,7 +220,12 @@ export function App() {
                   key={id}
                   className={`ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 text-type-sm font-medium sm:gap-1.5 sm:px-2.5 ${active ? "bauhaus-btn-primary" : "border border-transparent"}`}
                   type="button"
-                  onClick={() => setTab(id)}
+                  onClick={() => {
+                    if (id === "textbooks") {
+                      setTextbooksInitialView("pdfs");
+                    }
+                    setTab(id);
+                  }}
                   aria-current={active ? "page" : undefined}
                   style={active ? undefined : { color: "var(--muted)" }}
                 >
@@ -253,8 +262,10 @@ export function App() {
         {tab === "learn" && (
           <LearnStudio
             activeStage={activeStage}
+            initialBatchAdvance={learnBatchAdvance}
             onStageChange={(stage) => {
               setActiveStage(stage);
+              setLearnBatchAdvance(0);
               setFocusVocabIds([]);
             }}
             onStartPractice={(stage, source, vocabIds) => {
@@ -271,6 +282,7 @@ export function App() {
             activeStage={activeStage}
             onStageChange={(stage) => {
               setActiveStage(stage);
+              setLearnBatchAdvance(0);
               setFocusVocabIds([]);
             }}
             practiceSource={practiceSource}
@@ -280,7 +292,10 @@ export function App() {
             }}
             focusVocabIds={focusVocabIds}
             onClearFocusVocab={() => setFocusVocabIds([])}
-            onBackToLearn={() => setTab("learn")}
+            onBackToLearn={() => {
+              setLearnBatchAdvance((n) => n + 1);
+              setTab("learn");
+            }}
             onExerciseCompleted={() => refreshStats()}
             onOpenHub={() => setTab("hub")}
           />
@@ -362,6 +377,7 @@ export function App() {
         )}
         {tab === "textbooks" && (
           <Textbooks
+            initialView={textbooksInitialView}
             onPracticeStage={(stage) => {
               setActiveStage(stage);
               setPracticeSource("stage");
@@ -377,7 +393,10 @@ export function App() {
         {tab === "hub" && (
           <KnowledgeHub
             activeStage={activeStage}
-            onOpenResources={() => setTab("textbooks")}
+            onOpenResources={() => {
+              setTextbooksInitialView("resources");
+              setTab("textbooks");
+            }}
           />
         )}
       </main>

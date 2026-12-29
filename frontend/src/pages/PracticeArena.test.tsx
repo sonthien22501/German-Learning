@@ -472,4 +472,26 @@ describe("PracticeArena and SpeakingLab", () => {
     rerender(<SpeakingLab targetText="Auf Wiedersehen." />);
     expect(input.value).toBe("");
   });
+
+  it("renders Retry button when initial exercise load fails and disables inputs after grading", async () => {
+    vi.mocked(client.getNextExercise)
+      .mockRejectedValueOnce(new Error("Backend down"))
+      .mockResolvedValueOnce(FIRST_EXERCISE);
+    vi.mocked(client.submitExercise).mockResolvedValueOnce(SUBMIT_OK);
+
+    render(<PracticeArena activeStage="A1.1" onStageChange={vi.fn()} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Backend down");
+    const retryBtn = screen.getByRole("button", { name: "Retry" });
+    fireEvent.click(retryBtn);
+
+    const dieBtn = await screen.findByRole("button", { name: "die" });
+    fireEvent.click(dieBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
+    await screen.findByText("Tür is feminine, so use 'die'.");
+
+    expect(dieBtn).toBeDisabled();
+    expect(screen.getByRole("button", { name: "der" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "das" })).toBeDisabled();
+  });
 });

@@ -424,7 +424,9 @@ describe("LearnStudio", () => {
       stage_code: "A1.1",
     });
     await waitFor(() => {
-      expect(onStartPractice).toHaveBeenCalledWith("A1.1", "youtube");
+      expect(onStartPractice).toHaveBeenCalledWith("A1.1", "youtube", [
+        "yt_abc",
+      ]);
     });
   });
 
@@ -739,17 +741,22 @@ describe("LearnStudio", () => {
       screen.getByRole("button", { name: "Slow audio for Bahnhof" }),
     ).toBeInTheDocument();
 
-    // Inline practice writing check
+    // Inline practice writing check (German word hidden while practicing)
     fireEvent.click(
       screen.getByRole("button", { name: "Practice writing Bahnhof" }),
     );
-    const practiceInput = screen.getByLabelText("Type Bahnhof from memory");
+    expect(screen.queryByText("Der Bahnhof ist groß.")).not.toBeInTheDocument();
+    const practiceInput = screen.getByLabelText(
+      "Type the German word from memory",
+    );
     fireEvent.change(practiceInput, { target: { value: "Bahnhof" } });
     expect(
       screen.getByText(/include the article too: der Bahnhof/i),
     ).toBeInTheDocument();
     fireEvent.change(practiceInput, { target: { value: "der Bahnhof" } });
     expect(screen.getByText(/Matched: der Bahnhof/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
+    expect(screen.getByText("Bahnhof")).toBeInTheDocument();
 
     // Filter by Vietnamese search query
     const searchInput = screen.getByLabelText("Search encountered words");
@@ -887,5 +894,117 @@ describe("LearnStudio", () => {
       });
     });
     expect(screen.getByText(/2 words · 2 learned/i)).toBeInTheDocument();
+  });
+
+  it("Drill weak words saves unsaved items and combines with existing vocab_ids, and Reader clears tokens on edit", async () => {
+    const onStartPractice = vi.fn();
+    vi.mocked(client.getEncounteredWords).mockResolvedValue({
+      total: 2,
+      counts: { all: 2, weak: 2, mastered: 0, media: 1, lookup: 1 },
+      items: [
+        {
+          word_key: "der:Bahnhof",
+          vocab_id: "v_bhf",
+          lemma: "Bahnhof",
+          article: "der",
+          plural: "die Bahnhöfe",
+          pos: "noun",
+          stage_code: "A1.1",
+          en: "train station",
+          vi: "nhà ga",
+          example_de: "Der Bahnhof ist groß.",
+          example_en: "",
+          example_vi: "",
+          sources: ["popup"],
+          seen_count: 2,
+          attempts: 2,
+          correct_count: 1,
+          mastery_score: 0.4,
+          status: "learning",
+          last_seen_at: "2026-12-29T10:00:00+00:00",
+        },
+        {
+          word_key: "die:Frist",
+          vocab_id: null,
+          lemma: "Frist",
+          article: "die",
+          plural: "die Fristen",
+          pos: "noun",
+          stage_code: "A1.1",
+          en: "deadline",
+          vi: "hạn chót",
+          example_de: "Die Frist endet bald.",
+          example_en: "",
+          example_vi: "",
+          sources: ["lookup"],
+          seen_count: 2,
+          attempts: 0,
+          correct_count: 0,
+          mastery_score: 0,
+          status: "seen",
+          last_seen_at: "2026-12-29T10:01:00+00:00",
+        },
+      ],
+    });
+    vi.mocked(client.saveVocabWord).mockResolvedValueOnce({
+      vocab_id: "yt_frist",
+      already_saved: false,
+      stage_code: "A1.1",
+      lemma: "Frist",
+      article: "die",
+      plural: "die Fristen",
+      en: "deadline",
+      vi: "hạn chót",
+      example_de: "Die Frist endet bald.",
+      example_en: "",
+      example_vi: "",
+    });
+    vi.mocked(client.annotateText).mockResolvedValueOnce({
+      text: "Hallo Welt",
+      tokens: [
+        {
+          text: "Welt",
+          is_noun: true,
+          lemma: "Welt",
+          article: "die",
+          plural: "die Welten",
+          omitted_article: true,
+          grammar_role: "noun",
+          en: "world",
+          vi: "thế giới",
+        },
+      ],
+    });
+
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={onStartPractice}
+      />,
+    );
+    await screen.findByText("Kaffee");
+    fireEvent.click(screen.getByRole("button", { name: "Seen words" }));
+    expect(await screen.findByText(/Popup/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Drill weak words" }));
+    await waitFor(() => {
+      expect(client.saveVocabWord).toHaveBeenCalledTimes(1);
+      expect(onStartPractice).toHaveBeenCalledWith("A1.1", "stage", [
+        "v_bhf",
+        "yt_frist",
+      ]);
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Survival & Email Reader" }),
+    );
+    const textarea = await screen.findByLabelText(/Paste any German email/i);
+    fireEvent.change(textarea, { target: { value: "Hallo Welt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Analyze & Read" }));
+    expect(await screen.findByText("Welt")).toBeInTheDocument();
+
+    fireEvent.change(textarea, { target: { value: "Guten Tag" } });
+    expect(screen.queryByText("Welt")).not.toBeInTheDocument();
   });
 });

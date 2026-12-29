@@ -318,6 +318,31 @@ def delete_knowledge_item(conn: sqlite3.Connection, item_id: str) -> dict[str, A
     return {"deleted": True, "id": item_id}
 
 
+_CEFR_LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
+_CEFR_INDEX = {lvl: idx for idx, lvl in enumerate(_CEFR_LEVELS)}
+
+
+def _level_range_matches(level_range: str, target_level: str) -> bool:
+    target = target_level.strip().upper()
+    rng = (level_range or "").strip().upper().replace("–", "-").replace("—", "-")
+    if not target:
+        return True
+    target_idx = _CEFR_INDEX.get(target)
+    if target_idx is None:
+        return target in rng
+    if "-" in rng:
+        parts = [p.strip().rstrip("+") for p in rng.split("-")]
+        indices = [_CEFR_INDEX[p] for p in parts if p in _CEFR_INDEX]
+        if len(indices) >= 2:
+            return min(indices) <= target_idx <= max(indices)
+    cleaned = rng.strip()
+    if cleaned.endswith("+") and cleaned[:-1].strip() in _CEFR_INDEX:
+        return target_idx >= _CEFR_INDEX[cleaned[:-1].strip()]
+    if cleaned in _CEFR_INDEX:
+        return target_idx == _CEFR_INDEX[cleaned]
+    return target in rng
+
+
 def list_resources(
     conn: sqlite3.Connection,
     *,
@@ -337,9 +362,6 @@ def list_resources(
     if category:
         clauses.append("category = ?")
         params.append(category.strip())
-    if level and level.strip():
-        clauses.append("level_range LIKE ?")
-        params.append(f"%{level.strip()}%")
     if bookmarked_only:
         clauses.append("is_bookmarked = 1")
     if search and search.strip():
@@ -359,7 +381,12 @@ def list_resources(
         """,
         params,
     ).fetchall()
-    resources = [_serialize_resource_row(r) for r in rows]
+    level_filter = (level or "").strip()
+    resources = [
+        _serialize_resource_row(r)
+        for r in rows
+        if not level_filter or _level_range_matches(r["level_range"] or "", level_filter)
+    ]
     return {
         "total": len(resources),
         "counts_by_category": counts_by_category,

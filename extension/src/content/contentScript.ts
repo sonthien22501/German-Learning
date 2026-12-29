@@ -8,6 +8,7 @@ import {
 } from "../chromeBridge";
 import { DistractionGate } from "../distraction/distractionGate";
 import { WebReaderController } from "../reader/webReaderController";
+import { DEFAULT_SETTINGS } from "../types";
 import { YouTubeSubtitleController } from "./youtubeController";
 
 function isYouTubeHost(hostname: string): boolean {
@@ -15,13 +16,41 @@ function isYouTubeHost(hostname: string): boolean {
   return host === "youtube.com" || host.endsWith(".youtube.com");
 }
 
-function isLocalStudioHost(hostname: string, port: string): boolean {
+export function isLocalStudioHost(
+  hostname: string,
+  port: string,
+  backendUrl = DEFAULT_SETTINGS.backendUrl,
+): boolean {
   const host = hostname.toLowerCase();
-  return (host === "127.0.0.1" || host === "localhost") && port === "8765";
+  if (host !== "127.0.0.1" && host !== "localhost") return false;
+  const actualPort = port || "80";
+  if (actualPort === "8765") return true;
+  try {
+    const parsed = new URL(backendUrl);
+    const targetHost = parsed.hostname.toLowerCase();
+    const targetPort =
+      parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+    return (
+      (targetHost === "127.0.0.1" || targetHost === "localhost") &&
+      actualPort === targetPort
+    );
+  } catch {
+    return false;
+  }
 }
 
-if (!isLocalStudioHost(window.location.hostname, window.location.port)) {
+if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
   void loadChromeSettings().then((initialSettings) => {
+    if (
+      isLocalStudioHost(
+        window.location.hostname,
+        window.location.port,
+        initialSettings.backendUrl,
+      )
+    ) {
+      return;
+    }
+
     const distractionGate = new DistractionGate({
       doc: document,
       win: window,

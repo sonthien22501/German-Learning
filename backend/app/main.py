@@ -173,6 +173,7 @@ class ImmersionPromoteRequest(BaseModel):
     words: list[dict[str, str]] | None = None
     top_n: int = Field(default=10, ge=1, le=50)
     stage_code: str | None = None
+    video_id: str | None = None
 
 
 class SaveVocabRequest(BaseModel):
@@ -477,6 +478,7 @@ def api_immersion_promote(payload: ImmersionPromoteRequest) -> dict[str, Any]:
                 words=payload.words,
                 top_n=payload.top_n,
                 stage_code=payload.stage_code,
+                video_id=payload.video_id or None,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -697,7 +699,6 @@ def api_daemon_ticker() -> dict[str, Any]:
             "UPDATE daemon_state SET ticker_index = ?, updated_at = ? WHERE id = 1",
             (next_idx, datetime.now(timezone.utc).isoformat()),
         )
-        record_word_encounter(conn, vocab_id=item["id"], source="ticker", commit=False)
         conn.commit()
         tip_payload: dict[str, Any] | None = None
         try:

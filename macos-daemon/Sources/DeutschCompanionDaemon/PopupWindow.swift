@@ -15,11 +15,28 @@ private final class FocusablePopupPanel: NSPanel {
 }
 
 @MainActor
-final class PopupWindow: NSObject, WKNavigationDelegate, NSWindowDelegate {
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: (any WKScriptMessageHandler)?
+
+    init(target: any WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+@MainActor
+final class PopupWindow: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSWindowDelegate {
     private let baseURL: URL
     private let popupURL: URL
     private let panel: NSPanel
     private let webView: WKWebView
+    var onSnoozeReceived: ((Date?) -> Void)?
 
     init(baseURL: URL) {
         self.baseURL = baseURL
@@ -50,10 +67,15 @@ final class PopupWindow: NSObject, WKNavigationDelegate, NSWindowDelegate {
         self.webView = webView
         super.init()
 
+        webConfig.userContentController.add(WeakScriptMessageHandler(target: self), name: "dcSnooze")
         panel.delegate = self
         webView.navigationDelegate = self
         panel.contentView = webView
         panel.center()
+    }
+
+    deinit {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "dcSnooze")
     }
 
     var isVisible: Bool {
@@ -69,10 +91,25 @@ final class PopupWindow: NSObject, WKNavigationDelegate, NSWindowDelegate {
         if !panel.isVisible {
             loadPopup()
         }
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(webView)
-        _ = activateApp
+        if activateApp {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(webView)
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard message.name == "dcSnooze" else { return }
+        let body = message.body as? [String: Any]
+        let rawUntil = body?["snoozed_until"] as? String
+        let snoozeDate = TickerWord.parseISO8601(rawUntil)
+        onSnoozeReceived?(snoozeDate)
+        hide()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

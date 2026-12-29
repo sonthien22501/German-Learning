@@ -339,4 +339,145 @@ describe("DistractionGate", () => {
 
     gate.destroy();
   });
+
+  it("hides chunk_mc lemma and unmasked example_de while showing prompt_de until answered (#4)", async () => {
+    const store = new Map<string, unknown>();
+    const gate = new DistractionGate({
+      doc: document,
+      win: window,
+      hostname: "www.youtube.com",
+      pathname: "/watch",
+      initialSettings: DEFAULT_SETTINGS,
+      loadLocal: async <T>(key: string, fallback: T) =>
+        (store.has(key) ? store.get(key) : fallback) as T,
+      saveLocal: async (key, value) => {
+        store.set(key, value);
+      },
+      sendMessage: async (msg) => {
+        if (msg.type === "FETCH_HABIT_QUIZ") {
+          return {
+            ok: true,
+            data: {
+              source: "backend",
+              cards: [
+                {
+                  id: "chunk-1",
+                  vocab_id: "v1",
+                  prompt_type: "chunk_mc",
+                  lemma: "Bahnhof",
+                  article: "der",
+                  plural: "die Bahnhöfe",
+                  en: "station",
+                  vi: "nhà ga",
+                  example_de: "Wir treffen uns vor dem Bahnhof.",
+                  example_en: "We meet in front of the station.",
+                  example_vi: "Chúng ta gặp nhau trước nhà ga.",
+                  prompt: "Fill the missing German word (station):",
+                  prompt_de: "Wir treffen uns vor dem ___.",
+                  options: ["Bahnhof", "Termin", "Frage", "Zeit"],
+                  correct_answer: "Bahnhof",
+                },
+                {
+                  id: "meaning-1",
+                  vocab_id: "v2",
+                  prompt_type: "meaning_mc",
+                  lemma: "Wasser",
+                  article: "das",
+                  plural: "die Wasser",
+                  en: "water",
+                  vi: "nước",
+                  example_de: "Ein Wasser bitte.",
+                  example_en: "One water please.",
+                  example_vi: "Cho tôi nước.",
+                  prompt: "What does 'das Wasser' mean?",
+                  prompt_de: "das Wasser",
+                  options: ["water", "tea", "bread", "milk"],
+                  correct_answer: "water",
+                },
+              ],
+            },
+          };
+        }
+        return { ok: true, data: { recorded: true } };
+      },
+    });
+
+    await gate.triggerNow();
+    const root = (document.querySelector("[data-dc-gate]") as HTMLElement)
+      .shadowRoot!;
+
+    // Before answering chunk_mc: masked prompt_de is visible, lemma header & full example_de hidden
+    expect(root.textContent).toContain("Wir treffen uns vor dem ___.");
+    expect(root.querySelector(".dc-gate-lemma")).toBeNull();
+    expect(root.querySelector(".dc-gate-art")).toBeNull();
+    expect(root.textContent).not.toContain("Wir treffen uns vor dem Bahnhof.");
+
+    // After answering chunk_mc correctly: reveal lemma, article, and full example
+    const opts1 = Array.from(
+      root.querySelectorAll(".dc-gate-option"),
+    ) as HTMLButtonElement[];
+    opts1.find((b) => b.getAttribute("data-correct") === "true")!.click();
+    expect(root.querySelector(".dc-gate-lemma")?.textContent).toBe("Bahnhof");
+    expect(root.textContent).toContain("Wir treffen uns vor dem Bahnhof.");
+
+    // Advance to meaning_mc -> wrong guess must not leak en/vi
+    await vi.advanceTimersByTimeAsync(450);
+    const opts2 = Array.from(
+      root.querySelectorAll(".dc-gate-option"),
+    ) as HTMLButtonElement[];
+    opts2.find((b) => b.getAttribute("data-correct") === "false")!.click();
+    expect(root.querySelector(".dc-gate-feedback")?.textContent).not.toContain(
+      "nước",
+    );
+
+    gate.destroy();
+  });
+
+  it("guards concurrent triggerNow calls and stops non-modifier key propagation while open (#13)", async () => {
+    let resolveFetch!: (val: unknown) => void;
+    const fetchSpy = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const gate = new DistractionGate({
+      doc: document,
+      win: window,
+      hostname: "www.youtube.com",
+      pathname: "/watch",
+      initialSettings: DEFAULT_SETTINGS,
+      loadLocal: async <T>(_key: string, fallback: T) => fallback,
+      saveLocal: async () => undefined,
+      sendMessage: fetchSpy as never,
+    });
+
+    const p1 = gate.triggerNow();
+    const p2 = gate.triggerNow();
+    await Promise.resolve();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    resolveFetch({ ok: false, offline: true, error: "off" });
+    await Promise.all([p1, p2]);
+
+    const docKeySpy = vi.fn();
+    document.addEventListener("keydown", docKeySpy);
+
+    // Space / KeyK on body must NOT reach document listeners (YouTube behind modal)
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true }),
+    );
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { code: "KeyK", key: "k", bubbles: true }),
+    );
+    expect(docKeySpy).not.toHaveBeenCalled();
+
+    // Closing gate removes listeners so keys flow again
+    gate.destroy();
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true }),
+    );
+    expect(docKeySpy).toHaveBeenCalledTimes(1);
+    document.removeEventListener("keydown", docKeySpy);
+  });
 });

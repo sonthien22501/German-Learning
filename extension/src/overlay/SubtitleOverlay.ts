@@ -1217,45 +1217,66 @@ export class SubtitleOverlay {
     label.textContent = "No captions on this video — Daily German Micro-Card";
     wrap.appendChild(label);
 
-    const wordRow = document.createElement("div");
-    wordRow.className = "dc-study-word-row";
-    if (card.article) {
-      const art = document.createElement("span");
-      art.className = "dc-popover-art";
-      const artCls = articleClass(card.article);
-      if (artCls) art.classList.add(artCls);
-      art.textContent = card.article;
-      wordRow.appendChild(art);
-    }
-    const lemmaEl = document.createElement("span");
-    lemmaEl.className = "dc-study-lemma";
-    lemmaEl.textContent = card.lemma;
-    wordRow.appendChild(lemmaEl);
-    if (card.plural) {
-      const pl = document.createElement("span");
-      pl.className = "dc-popover-meta";
-      pl.textContent = `(${card.plural})`;
-      wordRow.appendChild(pl);
-    }
-    wrap.appendChild(wordRow);
+    const isQuizActive = this.studyQuizOpen && card.options.length > 0;
+    const isAnswered = Boolean(this.studyFeedback?.ok);
+    const hideLemma =
+      isQuizActive && !isAnswered && card.prompt_type === "chunk_mc";
+    const hideArticle =
+      isQuizActive &&
+      !isAnswered &&
+      (card.prompt_type === "article_mc" || card.prompt_type === "chunk_mc");
+    const hideMeaning =
+      isQuizActive &&
+      !isAnswered &&
+      (card.prompt_type === "meaning_mc" || !card.prompt_type);
+    const hideExample =
+      isQuizActive &&
+      !isAnswered &&
+      (card.prompt_type === "chunk_mc" || card.prompt_type === "article_mc");
 
-    const meanings = document.createElement("div");
-    meanings.className = "dc-study-meanings";
-    if (card.en) {
-      const en = document.createElement("span");
-      en.className = "dc-meaning-en";
-      en.textContent = card.en;
-      meanings.appendChild(en);
+    if (!hideLemma) {
+      const wordRow = document.createElement("div");
+      wordRow.className = "dc-study-word-row";
+      if (card.article && !hideArticle) {
+        const art = document.createElement("span");
+        art.className = "dc-popover-art";
+        const artCls = articleClass(card.article);
+        if (artCls) art.classList.add(artCls);
+        art.textContent = card.article;
+        wordRow.appendChild(art);
+      }
+      const lemmaEl = document.createElement("span");
+      lemmaEl.className = "dc-study-lemma";
+      lemmaEl.textContent = card.lemma;
+      wordRow.appendChild(lemmaEl);
+      if (card.plural) {
+        const pl = document.createElement("span");
+        pl.className = "dc-popover-meta";
+        pl.textContent = `(${card.plural})`;
+        wordRow.appendChild(pl);
+      }
+      wrap.appendChild(wordRow);
     }
-    if (card.vi) {
-      const vi = document.createElement("span");
-      vi.className = "dc-meaning-vi";
-      vi.textContent = card.vi;
-      meanings.appendChild(vi);
-    }
-    wrap.appendChild(meanings);
 
-    if (card.example_de) {
+    if (!hideMeaning) {
+      const meanings = document.createElement("div");
+      meanings.className = "dc-study-meanings";
+      if (card.en) {
+        const en = document.createElement("span");
+        en.className = "dc-meaning-en";
+        en.textContent = card.en;
+        meanings.appendChild(en);
+      }
+      if (card.vi) {
+        const vi = document.createElement("span");
+        vi.className = "dc-meaning-vi";
+        vi.textContent = card.vi;
+        meanings.appendChild(vi);
+      }
+      wrap.appendChild(meanings);
+    }
+
+    if (card.example_de && !hideExample) {
       const ex = document.createElement("p");
       ex.className = "dc-study-example";
       ex.textContent = card.example_de;
@@ -1266,19 +1287,24 @@ export class SubtitleOverlay {
     actions.className = "dc-study-actions";
 
     const speakPhrase = [card.article, card.lemma].filter(Boolean).join(" ");
-    const listenBtn = document.createElement("button");
-    listenBtn.type = "button";
-    listenBtn.className = "dc-btn dc-study-listen";
-    listenBtn.appendChild(
-      createSvgIcon(["M11 5 6 9H2v6h4l5 4V5z", "M15.54 8.46a5 5 0 0 1 0 7.07"]),
-    );
-    const listenText = document.createElement("span");
-    listenText.textContent = "Listen";
-    listenBtn.appendChild(listenText);
-    listenBtn.addEventListener("click", () => {
-      void this.callbacks.onSpeak(speakPhrase, 1.0);
-    });
-    actions.appendChild(listenBtn);
+    if (!hideArticle && !hideLemma) {
+      const listenBtn = document.createElement("button");
+      listenBtn.type = "button";
+      listenBtn.className = "dc-btn dc-study-listen";
+      listenBtn.appendChild(
+        createSvgIcon([
+          "M11 5 6 9H2v6h4l5 4V5z",
+          "M15.54 8.46a5 5 0 0 1 0 7.07",
+        ]),
+      );
+      const listenText = document.createElement("span");
+      listenText.textContent = "Listen";
+      listenBtn.appendChild(listenText);
+      listenBtn.addEventListener("click", () => {
+        void this.callbacks.onSpeak(speakPhrase, 1.0);
+      });
+      actions.appendChild(listenBtn);
+    }
 
     const testBtn = document.createElement("button");
     testBtn.type = "button";
@@ -1331,9 +1357,22 @@ export class SubtitleOverlay {
 
     wrap.appendChild(actions);
 
-    if (this.studyQuizOpen && card.options.length > 0) {
+    if (isQuizActive) {
       const quizWrap = document.createElement("div");
       quizWrap.className = "dc-study-quiz";
+
+      if (card.prompt) {
+        const promptEl = document.createElement("p");
+        promptEl.className = "dc-study-label";
+        promptEl.textContent = card.prompt;
+        quizWrap.appendChild(promptEl);
+      }
+      if (card.prompt_de) {
+        const promptDeEl = document.createElement("p");
+        promptDeEl.className = "dc-study-example";
+        promptDeEl.textContent = card.prompt_de;
+        quizWrap.appendChild(promptDeEl);
+      }
 
       const opts = document.createElement("div");
       opts.className = "dc-study-options";
@@ -1354,7 +1393,7 @@ export class SubtitleOverlay {
             picked: option,
             text: isCorrect
               ? `Correct — ${speakPhrase}: ${card.en}${card.vi ? ` (${card.vi})` : ""}`
-              : `Try again — check the meaning of ${speakPhrase}.`,
+              : "Try again — pick the matching option.",
           };
           this.render();
         });

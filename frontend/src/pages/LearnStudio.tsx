@@ -96,6 +96,7 @@ const ENCOUNTER_SOURCE_LABELS: Record<string, string> = {
   lookup: "Lookup",
   saved: "Saved",
   habit: "Habit",
+  popup: "Popup",
   ticker: "Ticker",
 };
 
@@ -165,6 +166,7 @@ const SURVIVAL_SCENARIOS: Array<{
 
 interface LearnStudioProps {
   activeStage: string;
+  initialBatchAdvance?: number;
   onStageChange: (stage: string) => void;
   onStartPractice: (
     stage: string,
@@ -212,6 +214,7 @@ function checkTypedVocabMatch(
 
 export function LearnStudio({
   activeStage,
+  initialBatchAdvance = 0,
   onStageChange,
   onStartPractice,
 }: LearnStudioProps) {
@@ -224,7 +227,10 @@ export function LearnStudio({
 
   // Guided Teach -> Remember -> Exercise state
   const [batchSize, setBatchSize] = useState<number>(5);
-  const [batchOffset, setBatchOffset] = useState<number>(0);
+  const [batchOffset, setBatchOffset] = useState<number>(
+    () => Math.max(0, initialBatchAdvance) * 5,
+  );
+  const prevStageRef = useRef<string>(activeStage);
   const [guidedStep, setGuidedStep] = useState<GuidedStep>("teach");
   const [teachIndex, setTeachIndex] = useState<number>(0);
   const [recallQueue, setRecallQueue] = useState<VocabItem[]>([]);
@@ -261,6 +267,7 @@ export function LearnStudio({
   const [drillingWeak, setDrillingWeak] = useState(false);
   const [practiceWordKey, setPracticeWordKey] = useState<string | null>(null);
   const [practiceWordTyped, setPracticeWordTyped] = useState("");
+  const [practiceWordRevealed, setPracticeWordRevealed] = useState(false);
   const practiceWordInputRef = useRef<HTMLInputElement | null>(null);
 
   // Vocab expansion state
@@ -400,7 +407,10 @@ export function LearnStudio({
   useEffect(() => {
     const signal = { cancelled: false };
     setLessonIndex(0);
-    setBatchOffset(0);
+    if (prevStageRef.current !== activeStage) {
+      prevStageRef.current = activeStage;
+      setBatchOffset(0);
+    }
     setCustomBatchIds(null);
     setExpandMessage(null);
     setExpandError(null);
@@ -521,8 +531,12 @@ export function LearnStudio({
     const existingIds = pool
       .map((item) => item.vocab_id)
       .filter((id): id is string => Boolean(id));
-    if (existingIds.length > 0) {
-      onStartPractice(activeStage, "stage", existingIds.slice(0, 10));
+    const unsavedItems = pool.filter((item) => !item.vocab_id);
+
+    if (unsavedItems.length === 0) {
+      if (existingIds.length > 0) {
+        onStartPractice(activeStage, "stage", existingIds.slice(0, 10));
+      }
       return;
     }
 
@@ -530,7 +544,7 @@ export function LearnStudio({
     setSeenError(null);
     try {
       const saved = await Promise.all(
-        pool.map((item) =>
+        unsavedItems.map((item) =>
           saveVocabWord({
             lemma: item.lemma,
             article: item.article,
@@ -543,9 +557,13 @@ export function LearnStudio({
           }),
         ),
       );
-      const ids = saved.map((res) => res.vocab_id).filter(Boolean);
-      if (ids.length > 0) {
-        onStartPractice(activeStage, "stage", ids);
+      const savedIds = saved.map((res) => res.vocab_id).filter(Boolean);
+      const focusIds = Array.from(new Set([...existingIds, ...savedIds])).slice(
+        0,
+        10,
+      );
+      if (focusIds.length > 0) {
+        onStartPractice(activeStage, "stage", focusIds);
       }
     } catch (err) {
       setSeenError(
@@ -825,8 +843,20 @@ export function LearnStudio({
     setPromotingTop(true);
     setDigestError(null);
     try {
-      await promoteImmersionWords({ top_n: 10, stage_code: activeStage });
-      onStartPractice(activeStage, "youtube");
+      const payload: {
+        top_n: number;
+        stage_code: string;
+        video_id?: string;
+      } = { top_n: 10, stage_code: activeStage };
+      if (selectedVideoId) {
+        payload.video_id = selectedVideoId;
+      }
+      const res = await promoteImmersionWords(payload);
+      onStartPractice(
+        activeStage,
+        "youtube",
+        res.vocab_ids && res.vocab_ids.length > 0 ? res.vocab_ids : undefined,
+      );
     } catch (err) {
       setDigestError(
         err instanceof Error
@@ -1144,6 +1174,7 @@ export function LearnStudio({
                   ? `${item.article} ${item.lemma}`
                   : item.lemma;
                 const isPracticing = practiceWordKey === item.word_key;
+                const hideGermanSpoiler = isPracticing && !practiceWordRevealed;
                 const practiceVocab: VocabItem = {
                   id: item.vocab_id ?? item.word_key,
                   stage_code: item.stage_code,
@@ -1173,57 +1204,66 @@ export function LearnStudio({
                     }}
                   >
                     <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex flex-wrap items-baseline gap-2">
-                            {item.article ? (
-                              <span
-                                className={`rounded border px-1.5 py-0.5 text-type-sm font-semibold gender-${item.article}`}
-                              >
-                                {item.article}
+                      {!hideGermanSpoiler ? (
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              {item.article ? (
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 text-type-sm font-semibold gender-${item.article}`}
+                                >
+                                  {item.article}
+                                </span>
+                              ) : item.pos ? (
+                                <span
+                                  className="text-type-sm font-medium"
+                                  style={{ color: "var(--muted)" }}
+                                >
+                                  {item.pos}
+                                </span>
+                              ) : null}
+                              <span className="font-display text-type-body font-semibold">
+                                {item.lemma}
                               </span>
-                            ) : item.pos ? (
-                              <span
-                                className="text-type-sm font-medium"
+                            </div>
+                            {item.plural && (
+                              <p
+                                className="text-type-sm m-0"
                                 style={{ color: "var(--muted)" }}
                               >
-                                {item.pos}
-                              </span>
-                            ) : null}
-                            <span className="font-display text-type-body font-semibold">
-                              {item.lemma}
-                            </span>
+                                Plural: {item.plural}
+                              </p>
+                            )}
                           </div>
-                          {item.plural && (
-                            <p
-                              className="text-type-sm m-0"
-                              style={{ color: "var(--muted)" }}
-                            >
-                              Plural: {item.plural}
-                            </p>
-                          )}
-                        </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button
-                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
-                            type="button"
-                            onClick={() => playTts(speakText, 1.0)}
-                            aria-label={`Listen to ${item.lemma}`}
-                          >
-                            <Volume2 className="h-4 w-4" aria-hidden="true" />
-                            <span>Listen</span>
-                          </button>
-                          <button
-                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
-                            type="button"
-                            onClick={() => playTts(speakText, 0.75)}
-                            aria-label={`Slow audio for ${item.lemma}`}
-                          >
-                            <span>Slow</span>
-                          </button>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <button
+                              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                              type="button"
+                              onClick={() => playTts(speakText, 1.0)}
+                              aria-label={`Listen to ${item.lemma}`}
+                            >
+                              <Volume2 className="h-4 w-4" aria-hidden="true" />
+                              <span>Listen</span>
+                            </button>
+                            <button
+                              className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                              type="button"
+                              onClick={() => playTts(speakText, 0.75)}
+                              aria-label={`Slow audio for ${item.lemma}`}
+                            >
+                              <span>Slow</span>
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <p
+                          className="text-type-sm m-0 font-medium"
+                          style={{ color: "var(--muted)" }}
+                        >
+                          {getPosHint(item.pos)}
+                        </p>
+                      )}
 
                       <div className="space-y-0.5">
                         {item.en && (
@@ -1241,7 +1281,7 @@ export function LearnStudio({
                         )}
                       </div>
 
-                      {item.example_de && (
+                      {!hideGermanSpoiler && item.example_de && (
                         <div
                           className="space-y-0.5 rounded-lg px-3 py-2.5"
                           style={{ backgroundColor: "var(--surface-subtle)" }}
@@ -1293,9 +1333,11 @@ export function LearnStudio({
                             if (isPracticing) {
                               setPracticeWordKey(null);
                               setPracticeWordTyped("");
+                              setPracticeWordRevealed(false);
                             } else {
                               setPracticeWordKey(item.word_key);
                               setPracticeWordTyped("");
+                              setPracticeWordRevealed(false);
                             }
                           }}
                         >
@@ -1305,13 +1347,25 @@ export function LearnStudio({
 
                       {isPracticing && (
                         <div className="space-y-2">
-                          <label
-                            htmlFor={`seen-write-${item.word_key}`}
-                            className="block text-type-sm font-medium"
-                            style={{ color: "var(--muted)" }}
-                          >
-                            Type {item.lemma} from memory
-                          </label>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label
+                              htmlFor={`seen-write-${item.word_key}`}
+                              className="block text-type-sm font-medium"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              Type the German word from memory
+                            </label>
+                            {!practiceWordRevealed && (
+                              <button
+                                type="button"
+                                className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                                onClick={() => setPracticeWordRevealed(true)}
+                              >
+                                <Eye className="h-4 w-4" aria-hidden="true" />
+                                <span>Reveal</span>
+                              </button>
+                            )}
+                          </div>
                           <input
                             ref={practiceWordInputRef}
                             id={`seen-write-${item.word_key}`}
@@ -1320,7 +1374,19 @@ export function LearnStudio({
                             onChange={(e) =>
                               setPracticeWordTyped(e.target.value)
                             }
-                            placeholder={`Type "${expectedText}"`}
+                            onKeyDown={(e) => {
+                              if (e.key !== "Enter") return;
+                              if (matchStatus === "exact") {
+                                e.preventDefault();
+                                setPracticeWordRevealed(true);
+                                playGermanThenVietnameseTts(
+                                  expectedText,
+                                  item.vi,
+                                  1.0,
+                                );
+                              }
+                            }}
+                            placeholder="Type the German word..."
                             autoComplete="off"
                             className="min-h-11 w-full rounded-md border px-3 text-type-sm"
                             style={{
@@ -2212,8 +2278,9 @@ export function LearnStudio({
                 </button>
                 <button
                   type="button"
-                  className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
+                  className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-4 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={handleNextBatch}
+                  disabled={vocab.length <= batchSize}
                 >
                   Next batch of words
                 </button>
@@ -2833,7 +2900,10 @@ export function LearnStudio({
                 id="survival-reader-input"
                 rows={4}
                 value={readerText}
-                onChange={(e) => setReaderText(e.target.value)}
+                onChange={(e) => {
+                  setReaderText(e.target.value);
+                  setReaderTokens(null);
+                }}
                 placeholder="Paste a German email, WhatsApp message, or letter..."
                 className="w-full rounded-md border px-3.5 py-2.5 text-type-body"
                 style={{

@@ -336,6 +336,65 @@ def seed_database(conn: sqlite3.Connection) -> None:
     conn.execute(
         "DELETE FROM vocab_items WHERE id LIKE 'tb_v_%' AND (en LIKE '[DE]%' OR vi LIKE '[DE]%')"
     )
+    orphaned_pages = conn.execute(
+        """
+        SELECT DISTINCT book_id, page_number
+        FROM textbook_extractions
+        WHERE (item_type = 'concept' AND item_id NOT IN (SELECT id FROM grammar_concepts))
+           OR (item_type = 'vocab' AND item_id NOT IN (SELECT id FROM vocab_items))
+           OR (item_type = 'exercise' AND item_id NOT IN (SELECT id FROM exercise_templates))
+        """
+    ).fetchall()
+    if orphaned_pages:
+        conn.execute(
+            """
+            DELETE FROM textbook_extractions
+            WHERE (item_type = 'concept' AND item_id NOT IN (SELECT id FROM grammar_concepts))
+               OR (item_type = 'vocab' AND item_id NOT IN (SELECT id FROM vocab_items))
+               OR (item_type = 'exercise' AND item_id NOT IN (SELECT id FROM exercise_templates))
+            """
+        )
+        for row in orphaned_pages:
+            book_id = row["book_id"]
+            page_number = row["page_number"]
+            counts = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN item_type = 'concept' THEN 1 ELSE 0 END) AS c_cnt,
+                    SUM(CASE WHEN item_type = 'vocab' THEN 1 ELSE 0 END) AS v_cnt,
+                    SUM(CASE WHEN item_type = 'exercise' THEN 1 ELSE 0 END) AS e_cnt
+                FROM textbook_extractions
+                WHERE book_id = ? AND page_number = ?
+                """,
+                (book_id, page_number),
+            ).fetchone()
+            c_cnt = int(counts["c_cnt"] or 0) if counts else 0
+            v_cnt = int(counts["v_cnt"] or 0) if counts else 0
+            e_cnt = int(counts["e_cnt"] or 0) if counts else 0
+            next_status = "pending" if (c_cnt + v_cnt + e_cnt) == 0 else None
+            if next_status == "pending":
+                conn.execute(
+                    """
+                    UPDATE textbook_pages
+                    SET status = 'pending',
+                        concepts_count = 0,
+                        vocab_count = 0,
+                        exercises_count = 0
+                    WHERE book_id = ? AND page_number = ? AND status = 'extracted'
+                    """,
+                    (book_id, page_number),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE textbook_pages
+                    SET concepts_count = ?,
+                        vocab_count = ?,
+                        exercises_count = ?
+                    WHERE book_id = ? AND page_number = ?
+                    """,
+                    (c_cnt, v_cnt, e_cnt, book_id, page_number),
+                )
     conn.executemany(
         """
         INSERT OR IGNORE INTO stages (code, title_de, title_en, title_vi, order_index, unlocked, mastered)

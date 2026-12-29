@@ -910,4 +910,97 @@ describe("SubtitleOverlay", () => {
 
     overlay.destroy();
   });
+
+  it("hides tested fields and renders prompt + prompt_de above options when Test Me is open (#4)", () => {
+    const overlay = new SubtitleOverlay(parent, {
+      onTokenInspect: vi.fn(),
+      onInspectorClose: vi.fn(),
+      onSpeak: vi.fn().mockResolvedValue(undefined),
+      onSaveVocab: vi.fn().mockResolvedValue({ already_saved: false }),
+      onToggleEnabled: vi.fn(),
+    });
+    const root = (parent.firstElementChild as HTMLElement).shadowRoot!;
+
+    // meaning_mc (and offline cards without prompt_type): hide en/vi while quiz open
+    overlay.setStudyMode({
+      id: "study-meaning",
+      lemma: "Termin",
+      article: "der",
+      plural: "die Termine",
+      en: "appointment",
+      vi: "lịch hẹn",
+      example_de: "Ich habe morgen einen Termin.",
+      example_en: "I have an appointment tomorrow.",
+      example_vi: "Ngày mai tôi có lịch hẹn.",
+      prompt: 'What does "der Termin" mean?',
+      options: ["appointment", "key", "bill", "work"],
+      correct_answer: "appointment",
+    });
+
+    (root.querySelector(".dc-study-test") as HTMLButtonElement).click();
+    expect(root.querySelector(".dc-study-meanings")).toBeNull();
+    expect(root.querySelector(".dc-study-quiz")?.textContent).toContain(
+      'What does "der Termin" mean?',
+    );
+
+    // chunk_mc: hide lemma/article/example_de and show prompt + prompt_de until answered
+    overlay.setStudyMode({
+      id: "study-chunk",
+      prompt_type: "chunk_mc",
+      lemma: "Bahnhof",
+      article: "der",
+      plural: "die Bahnhöfe",
+      en: "station",
+      vi: "nhà ga",
+      example_de: "Wir treffen uns vor dem Bahnhof.",
+      example_en: "We meet in front of the station.",
+      example_vi: "Chúng ta gặp nhau trước nhà ga.",
+      prompt: "Fill the missing German word (station):",
+      prompt_de: "Wir treffen uns vor dem ___.",
+      options: ["Bahnhof", "Termin", "Frage", "Zeit"],
+      correct_answer: "Bahnhof",
+    });
+    (root.querySelector(".dc-study-test") as HTMLButtonElement).click();
+    expect(root.querySelector(".dc-study-lemma")).toBeNull();
+    expect(root.querySelector(".dc-study-card > .dc-study-example")).toBeNull();
+    expect(root.querySelector(".dc-study-quiz")?.textContent).toContain(
+      "Wir treffen uns vor dem ___.",
+    );
+
+    // Answering chunk_mc reveals lemma + full example
+    const opts = Array.from(
+      root.querySelectorAll(".dc-study-option"),
+    ) as HTMLButtonElement[];
+    opts.find((b) => b.textContent === "Bahnhof")!.click();
+    expect(root.querySelector(".dc-study-lemma")?.textContent).toBe("Bahnhof");
+    expect(
+      root.querySelector(".dc-study-card > .dc-study-example")?.textContent,
+    ).toBe("Wir treffen uns vor dem Bahnhof.");
+
+    // article_mc: hide article badge and listen button until answered
+    overlay.setStudyMode({
+      id: "study-art",
+      prompt_type: "article_mc",
+      lemma: "Kasse",
+      article: "die",
+      plural: "die Kassen",
+      en: "checkout",
+      vi: "quầy thanh toán",
+      example_de: "Wo ist die Kasse?",
+      example_en: "Where is the checkout?",
+      example_vi: "Quầy thanh toán ở đâu?",
+      prompt: "Which definite article goes with 'Kasse' (checkout)?",
+      prompt_de: "___ Kasse",
+      options: ["der", "die", "das", "den"],
+      correct_answer: "die",
+    });
+    (root.querySelector(".dc-study-test") as HTMLButtonElement).click();
+    expect(root.querySelector(".dc-popover-art")).toBeNull();
+    expect(root.querySelector(".dc-study-listen")).toBeNull();
+    expect(root.querySelector(".dc-study-quiz")?.textContent).toContain(
+      "___ Kasse",
+    );
+
+    overlay.destroy();
+  });
 });

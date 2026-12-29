@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notificationObservers: [any NSObjectProtocol] = []
 
     private var currentWord: TickerWord?
+    private var backendOnline = true
     private var hudEnabled = true
     private var gamingQuietMode = true
     private var lastSnapshot = AppSnapshot(bundleId: "", appName: "Unknown", isFullscreen: false)
@@ -42,6 +43,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         cornerHUD = CornerHUDWindow()
         popupWindow = PopupWindow(baseURL: config.backendBaseURL)
+        popupWindow.onSnoozeReceived = { [weak self] snoozeDate in
+            guard let self else { return }
+            if let snoozeDate, snoozeDate > Date() {
+                self.engine.applySnooze(until: snoozeDate)
+            }
+            self.updateStatusLabel(snapshot: self.lastSnapshot)
+        }
         setupStatusBar()
         setupObservers()
         startTimers()
@@ -206,10 +214,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private func effectiveSnapshot(for snapshot: AppSnapshot) -> AppSnapshot {
+        gamingQuietMode
+            ? snapshot
+            : AppSnapshot(bundleId: snapshot.bundleId, appName: snapshot.appName, isFullscreen: false)
+    }
+
     private func pollFrontmostApp() {
         let snapshot = captureFrontmostSnapshot()
         lastSnapshot = snapshot
-        let action = engine.tick(now: Date(), snapshot: snapshot)
+        let action = engine.tick(now: Date(), snapshot: effectiveSnapshot(for: snapshot))
         if case .showPopup(let reason) = action {
             popupWindow.show(reason: reason)
         }
@@ -226,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let snapshot = captureFrontmostSnapshot()
         lastSnapshot = snapshot
-        let action = engine.handleScreenUnlock(now: now, snapshot: snapshot)
+        let action = engine.handleScreenUnlock(now: now, snapshot: effectiveSnapshot(for: snapshot))
         if case .showPopup(let reason) = action {
             popupWindow.show(reason: reason)
         }
@@ -237,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshTickerWord() async {
         do {
             let word = try await client.fetchTicker()
+            backendOnline = true
             currentWord = word
             let now = Date()
             if let snoozeDate = word.snoozedUntilDate(), snoozeDate > now {
@@ -251,6 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updateHUDVisibility(snapshot: lastSnapshot)
             updateStatusLabel(snapshot: lastSnapshot)
         } catch {
+            backendOnline = false
             if currentWord == nil {
                 statusItem.button?.title = "DE (offline)"
             }
@@ -314,13 +330,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateHUDVisibility(snapshot: AppSnapshot) {
-        let isGame = engine.detector.isGameActive(snapshot)
+        let isGame = engine.detector.isGameActive(effectiveSnapshot(for: snapshot))
         let shouldShow = hudEnabled && currentWord != nil && (!gamingQuietMode || !isGame)
         cornerHUD.setVisible(shouldShow)
     }
 
     private func updateStatusLabel(snapshot: AppSnapshot) {
-        let isGame = engine.detector.isGameActive(snapshot)
+        if !backendOnline {
+            statusInfoItem.title = "Status: Backend offline"
+            return
+        }
+        let isGame = engine.detector.isGameActive(effectiveSnapshot(for: snapshot))
         let stateText: String
         if isGame {
             stateText = "Quiet (Game: \(snapshot.appName))"

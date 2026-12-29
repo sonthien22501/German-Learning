@@ -379,4 +379,81 @@ describe("GermanAnnotatedText", () => {
     expect(await screen.findByText("to eat")).toBeInTheDocument();
     expect(client.lookupWord).toHaveBeenCalledTimes(2);
   });
+
+  it("closes active popover when tokens change and scopes lookup cache by sentence context", async () => {
+    vi.mocked(client.lookupWord)
+      .mockResolvedValueOnce({
+        word: "Bank",
+        lemma: "Bank",
+        pos: "noun",
+        article: "die",
+        plural: "die Bänke",
+        en: "bench",
+        vi: "ghế dài",
+        note_en: "",
+        note_vi: "",
+        source: "dict",
+      })
+      .mockResolvedValueOnce({
+        word: "Bank",
+        lemma: "Bank",
+        pos: "noun",
+        article: "die",
+        plural: "die Banken",
+        en: "bank",
+        vi: "ngân hàng",
+        note_en: "",
+        note_vi: "",
+        source: "dict",
+      });
+
+    const firstTokens: AnnotatedToken[] = [
+      {
+        text: "Bank",
+        is_noun: false,
+        lemma: "Bank",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+    ];
+    const secondTokens: AnnotatedToken[] = [
+      {
+        text: "Bank",
+        is_noun: false,
+        lemma: "Bank",
+        article: null,
+        plural: "",
+        omitted_article: false,
+        grammar_role: null,
+        en: "",
+        vi: "",
+      },
+    ];
+
+    const { rerender } = render(
+      <GermanAnnotatedText
+        tokens={firstTokens}
+        sentenceDe="Ich sitze auf der Bank."
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Bank" }));
+    expect(await screen.findByText("bench")).toBeInTheDocument();
+
+    rerender(
+      <GermanAnnotatedText
+        tokens={secondTokens}
+        sentenceDe="Ich gehe zur Bank."
+      />,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Bank" }));
+    expect(await screen.findByText("bank")).toBeInTheDocument();
+    expect(client.lookupWord).toHaveBeenCalledTimes(2);
+  });
 });

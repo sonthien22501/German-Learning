@@ -262,7 +262,6 @@ export function buildOfflineQuizCards(
       prompt: `What does "${displayTerm}" mean?`,
       options,
       correct_answer: item.en,
-      stage_code: "A1-B1",
     });
   }
 

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadChromeSettings } from "../src/chromeBridge";
+import { isLocalStudioHost } from "../src/content/contentScript";
 import { initPopup } from "../src/popup/popup";
 import { DEFAULT_SETTINGS, type ExtensionSettings } from "../src/types";
 
@@ -219,5 +220,50 @@ describe("popup UI", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("shows inline status note when triggering manual quiz on a restricted tab (#17)", async () => {
+    vi.stubGlobal("chrome", {
+      runtime: { lastError: { message: "Could not establish connection." } },
+      tabs: {
+        query: (_q: unknown, cb: (tabs: Array<{ id?: number }>) => void) =>
+          cb([{ id: 7 }]),
+        sendMessage: (_id: number, _msg: unknown, cb: () => void) => cb(),
+      },
+    });
+    try {
+      const storage = {
+        load: vi.fn().mockResolvedValue({ ...DEFAULT_SETTINGS }),
+        save: vi.fn().mockResolvedValue(undefined),
+      };
+      await initPopup(
+        document,
+        storage,
+        vi.fn().mockResolvedValue({ ok: false, error: "off" }),
+      );
+      (
+        document.getElementById("btn-trigger-quiz") as HTMLButtonElement
+      ).click();
+      const note = document.getElementById("dc-pass-status");
+      expect(note?.hidden).toBe(false);
+      expect(note?.textContent).toContain(
+        "Open any regular website or YouTube tab",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("matches configured backendUrl port in isLocalStudioHost (#17)", () => {
+    expect(isLocalStudioHost("127.0.0.1", "8765")).toBe(true);
+    expect(
+      isLocalStudioHost("localhost", "9012", "http://127.0.0.1:9012"),
+    ).toBe(true);
+    expect(
+      isLocalStudioHost("127.0.0.1", "3000", "http://127.0.0.1:9012"),
+    ).toBe(false);
+    expect(
+      isLocalStudioHost("example.com", "9012", "http://127.0.0.1:9012"),
+    ).toBe(false);
   });
 });

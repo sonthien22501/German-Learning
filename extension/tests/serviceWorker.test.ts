@@ -513,4 +513,71 @@ describe("handleBackgroundMessage", () => {
       );
     }
   });
+
+  it("preserves prompt_de, explanation_en, explanation_vi in FETCH_HABIT_QUIZ (#4) and omits stage_code on offline cards (#5)", async () => {
+    const backendPayload = {
+      cards: [
+        {
+          id: "habit_1_bahnhof",
+          vocab_id: "bahnhof",
+          lemma: "Bahnhof",
+          article: "der",
+          plural: "die Bahnhöfe",
+          en: "station",
+          vi: "nhà ga",
+          example_de: "Wir treffen uns vor dem Bahnhof.",
+          example_en: "We meet in front of the station.",
+          example_vi: "Chúng ta gặp nhau trước nhà ga.",
+          prompt_type: "chunk_mc",
+          question_en: "Fill the missing German word (station):",
+          prompt_de: "Wir treffen uns vor dem ___.",
+          explanation_en: "der Bahnhof — station.",
+          explanation_vi: "der Bahnhof — nhà ga.",
+          options: ["Bahnhof", "Termin", "Zeit", "Frage"],
+          expected_answer: "Bahnhof",
+        },
+      ],
+    };
+    const onlineFetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(backendPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const onlineRes = await handleBackgroundMessage(
+      { type: "FETCH_HABIT_QUIZ", limit: 1 },
+      onlineFetch as unknown as typeof fetch,
+    );
+    expect(onlineRes.ok).toBe(true);
+    if (onlineRes.ok) {
+      const data = onlineRes.data as {
+        cards: Array<{
+          prompt_de?: string;
+          explanation_en?: string;
+          explanation_vi?: string;
+        }>;
+      };
+      expect(data.cards[0].prompt_de).toBe("Wir treffen uns vor dem ___.");
+      expect(data.cards[0].explanation_en).toBe("der Bahnhof — station.");
+      expect(data.cards[0].explanation_vi).toBe("der Bahnhof — nhà ga.");
+    }
+
+    const offlineFetch = vi
+      .fn()
+      .mockRejectedValue(new TypeError("ECONNREFUSED"));
+    const offlineRes = await handleBackgroundMessage(
+      { type: "FETCH_HABIT_QUIZ", limit: 2 },
+      offlineFetch as unknown as typeof fetch,
+    );
+    expect(offlineRes.ok).toBe(true);
+    if (offlineRes.ok) {
+      const data = offlineRes.data as {
+        cards: Array<{ stage_code?: string }>;
+      };
+      for (const card of data.cards) {
+        expect(card.stage_code).toBeUndefined();
+      }
+    }
+  });
 });

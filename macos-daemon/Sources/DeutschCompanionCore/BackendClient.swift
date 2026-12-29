@@ -53,8 +53,8 @@ public struct TickerWord: Codable, Equatable, Sendable {
         self.snoozedUntil = snoozedUntil
     }
 
-    public func snoozedUntilDate() -> Date? {
-        guard let raw = snoozedUntil?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+    public static func parseISO8601(_ raw: String?) -> Date? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
         let fractional = ISO8601DateFormatter()
@@ -65,6 +65,10 @@ public struct TickerWord: Codable, Equatable, Sendable {
         let standard = ISO8601DateFormatter()
         standard.formatOptions = [.withInternetDateTime]
         return standard.date(from: raw)
+    }
+
+    public func snoozedUntilDate() -> Date? {
+        Self.parseISO8601(snoozedUntil)
     }
 
     public var menuBarTitle: String {

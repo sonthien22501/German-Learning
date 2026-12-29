@@ -131,7 +131,7 @@ def test_all_13_api_endpoints_end_to_end(tmp_path: Path, monkeypatch) -> None:
 
         # 10. GET /api/tts (validation + WAV response)
         assert client.get("/api/tts?text=").status_code == 400
-        assert client.get("/api/tts", params={"text": "x" * 301}).status_code == 400
+        assert client.get("/api/tts", params={"text": "x" * 1201}).status_code == 400
         if shutil.which("say") and shutil.which("ffmpeg"):
             r_tts = client.get("/api/tts", params={"text": "Guten Tag", "rate": "1.0"})
             assert r_tts.status_code == 200
