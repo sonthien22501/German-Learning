@@ -158,12 +158,25 @@ describe("LearnStudio", () => {
     expect(screen.queryByText("essen")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
     expect(screen.getByText("essen")).toBeInTheDocument();
+    // After revealing without typing first, must write it down once to unlock "I remember it"
+    expect(
+      screen.getByRole("button", { name: "I remember it" }),
+    ).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Write it down once/i), {
+      target: { value: "essen" },
+    });
+    expect(
+      screen.getByRole("button", { name: "I remember it" }),
+    ).not.toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "I remember it" }));
 
     // Re-queued "Kaffee" comes back with answer hidden
     expect(screen.getByText("coffee")).toBeInTheDocument();
     expect(screen.queryByText("Kaffee")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reveal answer" }));
+    fireEvent.change(screen.getByLabelText(/Write it down once/i), {
+      target: { value: "der Kaffee" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "I remember it" }));
 
     // Recall complete -> Exercise these 2 words
@@ -465,5 +478,116 @@ describe("LearnStudio", () => {
     expect(
       screen.getByRole("button", { name: "Slow 0.8x" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows matched feedback in 1. Teach when typing exact article + noun and advances on Enter", async () => {
+    vi.mocked(client.getCurriculum).mockResolvedValueOnce({
+      ...MOCK_CURRICULUM,
+      vocab: [
+        {
+          id: "v_bett",
+          stage_code: "A1.1",
+          lemma: "Bett",
+          article: "das",
+          plural: "die Betten",
+          pos: "noun",
+          en: "bed",
+          vi: "cái giường",
+          example_de: "Das Bett ist groß.",
+          example_en: "The bed is big.",
+          example_vi: "Cái giường lớn.",
+        },
+        MOCK_CURRICULUM.vocab[1],
+      ],
+    });
+
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("Bett");
+    const input = screen.getByLabelText(/Type it once to lock it into memory/i);
+    fireEvent.change(input, { target: { value: "das Bett" } });
+    expect(
+      screen.getByText(/Matched: das Bett — press Enter for next word/i),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("essen")).toBeInTheDocument();
+  });
+
+  it("nudges about missing article and noun capitalization in 1. Teach", async () => {
+    vi.mocked(client.getCurriculum).mockResolvedValueOnce({
+      ...MOCK_CURRICULUM,
+      vocab: [
+        {
+          id: "v_bett",
+          stage_code: "A1.1",
+          lemma: "Bett",
+          article: "das",
+          plural: "die Betten",
+          pos: "noun",
+          en: "bed",
+          vi: "cái giường",
+          example_de: "Das Bett ist groß.",
+          example_en: "The bed is big.",
+          example_vi: "Cái giường lớn.",
+        },
+        MOCK_CURRICULUM.vocab[1],
+      ],
+    });
+
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("Bett");
+    const input = screen.getByLabelText(/Type it once to lock it into memory/i);
+
+    fireEvent.change(input, { target: { value: "Bett" } });
+    expect(
+      screen.getByText(/Good — now include the article too: das Bett/i),
+    ).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "das bett" } });
+    expect(
+      screen.getByText(/Almost! Capitalize German nouns: das Bett/i),
+    ).toBeInTheDocument();
+  });
+
+  it("checks typed answer in 2. Remember, inserts umlauts via UmlautBar, and reveals confirmation", async () => {
+    render(
+      <LearnStudio
+        activeStage="A1.1"
+        onStageChange={vi.fn()}
+        onStartPractice={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("Kaffee");
+    fireEvent.click(screen.getByRole("button", { name: "Next word" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start memory check" }));
+
+    const input = screen.getByLabelText(/Type the German word from memory/i);
+    fireEvent.click(screen.getByRole("button", { name: "ä" }));
+    expect(input).toHaveValue("ä");
+
+    fireEvent.change(input, { target: { value: "der Kaffee" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Check written answer" }),
+    );
+
+    expect(
+      await screen.findByText(/Typed from memory: der Kaffee!/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Kaffee")).toBeInTheDocument();
   });
 });

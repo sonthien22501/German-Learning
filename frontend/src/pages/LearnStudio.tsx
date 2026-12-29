@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -19,6 +19,7 @@ import {
   promoteImmersionWords,
 } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
+import { UmlautBar } from "../components/UmlautBar";
 import { playGermanTts } from "../utils/tts";
 import type {
   AnnotatedToken,
@@ -116,6 +117,30 @@ function getPosHint(pos: string): string {
   return normalized;
 }
 
+type TypedMatchStatus =
+  "exact" | "missing_article" | "case_mismatch" | "mismatch";
+
+function getExpectedVocabText(word: VocabItem): string {
+  return word.article ? `${word.article} ${word.lemma}` : word.lemma;
+}
+
+function checkTypedVocabMatch(
+  typed: string,
+  word: VocabItem,
+): TypedMatchStatus {
+  const expected = getExpectedVocabText(word);
+  const normalized = typed.trim().replace(/\s+/g, " ");
+  if (!normalized) return "mismatch";
+  if (normalized === expected) return "exact";
+  if (word.article && normalized.toLowerCase() === word.lemma.toLowerCase()) {
+    return "missing_article";
+  }
+  if (normalized.toLowerCase() === expected.toLowerCase()) {
+    return "case_mismatch";
+  }
+  return "mismatch";
+}
+
 export function LearnStudio({
   activeStage,
   onStageChange,
@@ -137,6 +162,17 @@ export function LearnStudio({
   const [rememberedIds, setRememberedIds] = useState<string[]>([]);
   const [revealed, setRevealed] = useState<boolean>(false);
   const [customBatchIds, setCustomBatchIds] = useState<string[] | null>(null);
+  const [teachTyped, setTeachTyped] = useState<string>("");
+  const [rememberTyped, setRememberTyped] = useState<string>("");
+  const [rememberPostTyped, setRememberPostTyped] = useState<string>("");
+  const [rememberHint, setRememberHint] = useState<string | null>(null);
+  const [rememberBanner, setRememberBanner] = useState<{
+    kind: "ok" | "warn";
+    text: string;
+  } | null>(null);
+  const teachInputRef = useRef<HTMLInputElement | null>(null);
+  const rememberInputRef = useRef<HTMLInputElement | null>(null);
+  const rememberPostInputRef = useRef<HTMLInputElement | null>(null);
 
   // Vocab expansion state
   const [expandTopic, setExpandTopic] = useState<string>(EXPAND_TOPICS[0]);
@@ -206,6 +242,11 @@ export function LearnStudio({
     setRecallQueue([]);
     setRememberedIds([]);
     setRevealed(false);
+    setTeachTyped("");
+    setRememberTyped("");
+    setRememberPostTyped("");
+    setRememberHint(null);
+    setRememberBanner(null);
   }, []);
 
   const refreshStages = useCallback(() => {
@@ -310,6 +351,67 @@ export function LearnStudio({
     guidedStep === "exercise" ||
     (guidedStep === "remember" && batch.length > 0 && recallQueue.length === 0);
 
+  useEffect(() => {
+    setTeachTyped("");
+  }, [activeTeachWord?.id]);
+
+  function insertUmlaut(
+    char: string,
+    value: string,
+    setValue: (next: string) => void,
+    inputEl: HTMLInputElement | null,
+  ) {
+    if (!inputEl) {
+      setValue(value + char);
+      return;
+    }
+    const start = inputEl.selectionStart ?? value.length;
+    const end = inputEl.selectionEnd ?? value.length;
+    const next = value.slice(0, start) + char + value.slice(end);
+    setValue(next);
+    requestAnimationFrame(() => {
+      inputEl.focus();
+      inputEl.setSelectionRange(start + char.length, start + char.length);
+    });
+  }
+
+  function handleCheckRememberAnswer() {
+    if (!activeRecallWord) return;
+    const expected = getExpectedVocabText(activeRecallWord);
+    const trimmed = rememberTyped.trim().replace(/\s+/g, " ");
+    if (!trimmed) {
+      setRememberHint("Type the German word first, or click Reveal answer.");
+      return;
+    }
+    const status = checkTypedVocabMatch(trimmed, activeRecallWord);
+    if (status === "exact") {
+      setRememberHint(null);
+      setRememberBanner({
+        kind: "ok",
+        text: `Typed from memory: ${expected}!`,
+      });
+      setRevealed(true);
+      playTts(expected, 1.0);
+      return;
+    }
+    if (status === "missing_article") {
+      setRememberHint(
+        `Good — now include the article too: ${activeRecallWord.article} ${activeRecallWord.lemma}`,
+      );
+      return;
+    }
+    if (status === "case_mismatch") {
+      setRememberHint(`Almost! Capitalize German nouns: ${expected}`);
+      return;
+    }
+    setRememberHint(null);
+    setRememberBanner({
+      kind: "warn",
+      text: `You typed '${trimmed}' — answer: ${expected}`,
+    });
+    setRevealed(true);
+  }
+
   function handleChangeBatchSize(nextSize: number) {
     setBatchSize(nextSize);
     setCustomBatchIds(null);
@@ -328,6 +430,10 @@ export function LearnStudio({
     setRecallQueue([...batch]);
     setRememberedIds([]);
     setRevealed(false);
+    setRememberTyped("");
+    setRememberPostTyped("");
+    setRememberHint(null);
+    setRememberBanner(null);
     setGuidedStep("remember");
   }
 
@@ -336,6 +442,10 @@ export function LearnStudio({
     const [current, ...rest] = recallQueue;
     setRecallQueue([...rest, current]);
     setRevealed(false);
+    setRememberTyped("");
+    setRememberPostTyped("");
+    setRememberHint(null);
+    setRememberBanner(null);
   }
 
   function handleRemembered() {
@@ -346,6 +456,10 @@ export function LearnStudio({
     );
     setRecallQueue(rest);
     setRevealed(false);
+    setRememberTyped("");
+    setRememberPostTyped("");
+    setRememberHint(null);
+    setRememberBanner(null);
     if (rest.length === 0) {
       setGuidedStep("exercise");
     }
@@ -849,6 +963,92 @@ export function LearnStudio({
                 </div>
               )}
 
+              {(() => {
+                const expected = getExpectedVocabText(activeTeachWord);
+                const status = teachTyped.trim()
+                  ? checkTypedVocabMatch(teachTyped, activeTeachWord)
+                  : null;
+                return (
+                  <div
+                    className="space-y-2.5 border-t pt-4"
+                    style={{ borderColor: "var(--border)" }}
+                  >
+                    <label
+                      htmlFor="teach-write-input"
+                      className="block text-type-sm font-medium"
+                      style={{ color: "var(--muted)" }}
+                    >
+                      Type it once to lock it into memory
+                    </label>
+                    <input
+                      ref={teachInputRef}
+                      id="teach-write-input"
+                      type="text"
+                      value={teachTyped}
+                      onChange={(e) => setTeachTyped(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && status === "exact") {
+                          e.preventDefault();
+                          if (teachIndex < batch.length - 1) {
+                            setTeachIndex((i) => i + 1);
+                          } else {
+                            handleStartMemoryCheck();
+                          }
+                        }
+                      }}
+                      placeholder={`Type "${expected}" (optional — press Enter when matched)`}
+                      autoComplete="off"
+                      className="min-h-11 w-full rounded-md border px-3.5 text-type-body"
+                      style={{
+                        backgroundColor: "var(--surface)",
+                        borderColor: "var(--border-strong)",
+                        color: "var(--text)",
+                      }}
+                    />
+                    <UmlautBar
+                      onInsert={(char) =>
+                        insertUmlaut(
+                          char,
+                          teachTyped,
+                          setTeachTyped,
+                          teachInputRef.current,
+                        )
+                      }
+                    />
+                    {status === "exact" && (
+                      <p
+                        role="status"
+                        className="status-ok m-0 rounded-md border px-3 py-2 text-type-sm"
+                      >
+                        Matched: {expected} — press Enter for{" "}
+                        {teachIndex < batch.length - 1
+                          ? "next word"
+                          : "memory check"}
+                      </p>
+                    )}
+                    {status === "missing_article" && (
+                      <p
+                        role="status"
+                        className="m-0 text-type-sm"
+                        style={{ color: "var(--muted)" }}
+                      >
+                        Good — now include the article too:{" "}
+                        {activeTeachWord.article} {activeTeachWord.lemma}
+                      </p>
+                    )}
+                    {status === "case_mismatch" && (
+                      <p
+                        role="status"
+                        className="m-0 text-type-sm"
+                        style={{ color: "var(--muted)" }}
+                      >
+                        Almost! Capitalize German nouns: {expected}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div
                 className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
                 style={{ borderColor: "var(--border)" }}
@@ -925,6 +1125,14 @@ export function LearnStudio({
                   className="space-y-4 border-t pt-5"
                   style={{ borderColor: "var(--border)" }}
                 >
+                  {rememberBanner && (
+                    <p
+                      role="status"
+                      className={`${rememberBanner.kind === "ok" ? "status-ok" : "status-err"} m-0 rounded-md border px-3.5 py-2 text-type-sm`}
+                    >
+                      {rememberBanner.text}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-baseline gap-2.5">
@@ -1009,37 +1217,202 @@ export function LearnStudio({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-3 pt-2">
-                    <button
-                      type="button"
-                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
-                      onClick={handleStillLearning}
-                    >
-                      Still learning (ask again)
-                    </button>
-                    <button
-                      type="button"
-                      className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold"
-                      onClick={handleRemembered}
-                    >
-                      <Check className="h-4 w-4" aria-hidden="true" />
-                      <span>I remember it</span>
-                    </button>
-                  </div>
+                  {(() => {
+                    const expected = getExpectedVocabText(activeRecallWord);
+                    const alreadyTypedExact =
+                      rememberBanner?.kind === "ok" ||
+                      checkTypedVocabMatch(
+                        rememberPostTyped,
+                        activeRecallWord,
+                      ) === "exact";
+                    const postStatus = rememberPostTyped.trim()
+                      ? checkTypedVocabMatch(
+                          rememberPostTyped,
+                          activeRecallWord,
+                        )
+                      : null;
+
+                    return (
+                      <>
+                        {rememberBanner?.kind !== "ok" && (
+                          <div
+                            className="space-y-2.5 border-t pt-4"
+                            style={{ borderColor: "var(--border)" }}
+                          >
+                            <label
+                              htmlFor="remember-post-write-input"
+                              className="block text-type-sm font-medium"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              Write it down once ({expected}) to unlock &ldquo;I
+                              remember it&rdquo;
+                            </label>
+                            <input
+                              ref={rememberPostInputRef}
+                              id="remember-post-write-input"
+                              type="text"
+                              value={rememberPostTyped}
+                              onChange={(e) =>
+                                setRememberPostTyped(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (
+                                  e.key === "Enter" &&
+                                  postStatus === "exact"
+                                ) {
+                                  e.preventDefault();
+                                  handleRemembered();
+                                }
+                              }}
+                              placeholder={`Type "${expected}"`}
+                              autoComplete="off"
+                              className="min-h-11 w-full rounded-md border px-3.5 text-type-body"
+                              style={{
+                                backgroundColor: "var(--surface)",
+                                borderColor: "var(--border-strong)",
+                                color: "var(--text)",
+                              }}
+                            />
+                            <UmlautBar
+                              onInsert={(char) =>
+                                insertUmlaut(
+                                  char,
+                                  rememberPostTyped,
+                                  setRememberPostTyped,
+                                  rememberPostInputRef.current,
+                                )
+                              }
+                            />
+                            {postStatus === "exact" && (
+                              <p
+                                role="status"
+                                className="status-ok m-0 rounded-md border px-3 py-2 text-type-sm"
+                              >
+                                Matched: {expected} — press Enter or click I
+                                remember it
+                              </p>
+                            )}
+                            {postStatus === "missing_article" && (
+                              <p
+                                role="status"
+                                className="m-0 text-type-sm"
+                                style={{ color: "var(--muted)" }}
+                              >
+                                Include the article too: {expected}
+                              </p>
+                            )}
+                            {postStatus === "case_mismatch" && (
+                              <p
+                                role="status"
+                                className="m-0 text-type-sm"
+                                style={{ color: "var(--muted)" }}
+                              >
+                                Almost! Capitalize German nouns: {expected}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3 pt-2">
+                          <button
+                            type="button"
+                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
+                            onClick={handleStillLearning}
+                          >
+                            Still learning (ask again)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!alreadyTypedExact}
+                            className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={handleRemembered}
+                          >
+                            <Check className="h-4 w-4" aria-hidden="true" />
+                            <span>I remember it</span>
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div
-                  className="border-t pt-5"
+                  className="space-y-3 border-t pt-5"
                   style={{ borderColor: "var(--border)" }}
                 >
-                  <button
-                    type="button"
-                    className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold"
-                    onClick={() => setRevealed(true)}
+                  <label
+                    htmlFor="remember-write-input"
+                    className="block text-type-sm font-medium"
+                    style={{ color: "var(--muted)" }}
                   >
-                    <Eye className="h-4 w-4" aria-hidden="true" />
-                    <span>Reveal answer</span>
-                  </button>
+                    Type the German word from memory (include der/die/das for
+                    nouns)
+                  </label>
+                  <input
+                    ref={rememberInputRef}
+                    id="remember-write-input"
+                    type="text"
+                    value={rememberTyped}
+                    onChange={(e) => {
+                      setRememberTyped(e.target.value);
+                      if (rememberHint) setRememberHint(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleCheckRememberAnswer();
+                      }
+                    }}
+                    placeholder="Type the German word..."
+                    autoComplete="off"
+                    className="min-h-11 w-full rounded-md border px-3.5 text-type-body"
+                    style={{
+                      backgroundColor: "var(--surface)",
+                      borderColor: "var(--border-strong)",
+                      color: "var(--text)",
+                    }}
+                  />
+                  <UmlautBar
+                    onInsert={(char) =>
+                      insertUmlaut(
+                        char,
+                        rememberTyped,
+                        setRememberTyped,
+                        rememberInputRef.current,
+                      )
+                    }
+                  />
+                  {rememberHint && (
+                    <p
+                      role="status"
+                      className="m-0 text-type-sm"
+                      style={{ color: "var(--muted)" }}
+                    >
+                      {rememberHint}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold"
+                      onClick={handleCheckRememberAnswer}
+                    >
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                      <span>Check written answer</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-medium"
+                      onClick={() => {
+                        setRememberHint(null);
+                        setRememberBanner(null);
+                        setRevealed(true);
+                      }}
+                    >
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                      <span>Reveal answer</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </article>

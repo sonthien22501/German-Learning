@@ -135,6 +135,12 @@
     font-family: var(--font-body);
   }
 
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
