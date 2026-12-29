@@ -567,3 +567,49 @@ export interface ImmersionPromoteResponse {
   vocab_ids: string[];
   items: Array<Record<string, unknown>>;
 }
+
+export type EncounteredWordFilter =
+  "all" | "weak" | "learned" | "media" | "lookup";
+
+export type EncounteredWordStatus = "mastered" | "learning" | "seen";
+
+export interface EncounteredWordItem {
+  word_key: string;
+  vocab_id: string | null;
+  lemma: string;
+  article: GermanArticle | "";
+  plural: string;
+  pos: string;
+  stage_code: string;
+  en: string;
+  vi: string;
+  example_de: string;
+  example_en: string;
+  example_vi: string;
+  sources: string[];
+  seen_count: number;
+  attempts: number;
+  correct_count: number;
+  mastery_score: number;
+  status: EncounteredWordStatus;
+  last_seen_at: string;
+}
+
+export interface EncounteredWordsCounts {
+  all: number;
+  weak: number;
+  mastered: number;
+  media: number;
+  lookup: number;
+}
+
+export interface EncounteredWordsResponse {
+  total: number;
+  counts: EncounteredWordsCounts;
+  items: EncounteredWordItem[];
+}
+
+export interface VocabEncounterResponse {
+  recorded_count: number;
+  word_keys: string[];
+}

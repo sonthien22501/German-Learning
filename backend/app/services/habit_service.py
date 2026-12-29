@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
+from app.services.encounter_service import record_word_encounter
 from app.services.exercise_engine import _update_sm2
 
 _VALID_ARTICLES = {"der", "die", "das"}
@@ -340,6 +341,7 @@ def complete_habit_quiz(
         if exists is None:
             continue
         _update_sm2(conn, "user_vocab_mastery", "vocab_id", vid, True)
+        record_word_encounter(conn, vocab_id=vid, source="habit", commit=False)
         updated_count += 1
 
     credit = max(0, int(correct_count))

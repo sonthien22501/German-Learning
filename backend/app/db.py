@@ -268,6 +268,25 @@ CREATE TABLE IF NOT EXISTS learning_resources (
     is_bookmarked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS encountered_words (
+    word_key TEXT PRIMARY KEY,
+    vocab_id TEXT,
+    lemma TEXT NOT NULL,
+    article TEXT NOT NULL DEFAULT '',
+    plural TEXT NOT NULL DEFAULT '',
+    pos TEXT NOT NULL DEFAULT '',
+    stage_code TEXT NOT NULL DEFAULT 'A1.1',
+    en TEXT NOT NULL DEFAULT '',
+    vi TEXT NOT NULL DEFAULT '',
+    example_de TEXT NOT NULL DEFAULT '',
+    example_en TEXT NOT NULL DEFAULT '',
+    example_vi TEXT NOT NULL DEFAULT '',
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    seen_count INTEGER NOT NULL DEFAULT 1,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
 """
 
 

@@ -5,6 +5,24 @@ export interface CaptionTrackInfo {
   languageCode: string;
   kind?: string;
   name?: string;
+  isTranslatable?: boolean;
+}
+
+export function buildTranslatedTrackUrl(
+  baseUrl: string,
+  targetLang: "de" | "vi" | "en",
+): string {
+  try {
+    const u = new URL(baseUrl);
+    if (!u.searchParams.has("fmt")) {
+      u.searchParams.set("fmt", "json3");
+    }
+    u.searchParams.set("tlang", targetLang);
+    return u.toString();
+  } catch {
+    const sep = baseUrl.includes("?") ? "&" : "?";
+    return `${baseUrl}${sep}fmt=json3&tlang=${encodeURIComponent(targetLang)}`;
+  }
 }
 
 const DEFAULT_DURATION_MS = 2500;
@@ -117,6 +135,10 @@ export function extractCaptionTracksFromHtml(html: string): CaptionTrackInfo[] {
             languageCode: item.languageCode,
             kind: typeof item.kind === "string" ? item.kind : undefined,
             name,
+            isTranslatable:
+              typeof item.isTranslatable === "boolean"
+                ? item.isTranslatable
+                : undefined,
           });
         }
       }

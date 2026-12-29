@@ -527,3 +527,100 @@ def test_enrich_subtitles_english_cue_offline_returns_needs_gemini(
     with get_connection(db_path) as conn:
         count = conn.execute("SELECT COUNT(*) FROM subtitle_cache").fetchone()[0]
         assert count == 0
+
+
+def test_gemini_client_fails_over_on_429_503_and_skips_thought_parts() -> None:
+    client = GeminiClient(api_key="test-key", model="gemini-3.5-flash-lite")
+    called_urls: list[str] = []
+
+    req_429 = httpx.Request("POST", "https://example.com")
+    resp_429 = httpx.Response(429, request=req_429)
+    resp_503 = httpx.Response(503, request=req_429)
+
+    class FakeOkResp:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "thinking about translation", "thought": True},
+                                {
+                                    "text": (
+                                        '{"translations": [{'
+                                        '"i": 0, '
+                                        '"source": "Hello world", '
+                                        '"de": "Hallo Welt!", '
+                                        '"en": "Hello world!", '
+                                        '"vi": "Xin chào thế giới!"'
+                                        "}]}"
+                                    )
+                                },
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    def fake_post(url: str, **kwargs):
+        called_urls.append(url)
+        if len(called_urls) == 1:
+            raise httpx.HTTPStatusError("rate limited", request=req_429, response=resp_429)
+        if len(called_urls) == 2:
+            raise httpx.HTTPStatusError("overloaded", request=req_429, response=resp_503)
+        return FakeOkResp()
+
+    with patch("app.services.gemini_client.httpx.post", side_effect=fake_post):
+        result = client.translate_to_trilingual_batch(
+            [{"source": "Hello world!", "source_lang": "en"}]
+        )
+
+    assert len(called_urls) == 3
+    assert "gemini-3.5-flash-lite" in called_urls[0]
+    assert "gemini-3.1-flash-lite" in called_urls[1]
+    assert "gemini-3-flash-preview" in called_urls[2]
+    # Matched by index i=0 even though returned source omitted trailing "!"
+    assert result == {
+        "Hello world!": {
+            "de": "Hallo Welt!",
+            "en": "Hello world!",
+            "vi": "Xin chào thế giới!",
+        }
+    }
+
+
+def test_enrich_subtitles_returns_translation_unavailable_when_gemini_enabled_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, _ = _make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    with client:
+        with patch.object(
+            GeminiClient,
+            "translate_to_trilingual_batch",
+            return_value=None,
+        ):
+            resp = client.post(
+                "/api/subtitles/enrich",
+                json={
+                    "cues": [
+                        {
+                            "index": 0,
+                            "start_ms": 0,
+                            "end_ms": 2500,
+                            "text_de": "",
+                            "text_vi": "Hôm nay trời đẹp quá.",
+                            "source_lang": "vi",
+                        }
+                    ]
+                },
+            )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["gemini_enabled"] is True
+    assert body["cues"][0]["translation_source"] == "translation_unavailable"

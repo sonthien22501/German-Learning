@@ -599,7 +599,12 @@ def enrich_subtitles(
                 out_de = ""
                 out_en = caller_en
                 out_vi = caller_vi
-                source = "needs_gemini" if include_translations else "none"
+                if not include_translations:
+                    source = "none"
+                elif gemini_enabled:
+                    source = "translation_unavailable"
+                else:
+                    source = "needs_gemini"
                 tokens = []
         elif not text_de:
             out_de = ""

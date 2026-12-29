@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   alignAnyPrimaryTrack,
   alignParallelTracks,
+  buildTranslatedTrackUrl,
   extractCaptionTracksFromHtml,
   findActiveCue,
   normalizeLiveCaptionText,
@@ -223,5 +224,18 @@ describe("alignAnyPrimaryTrack", () => {
         source_lang: "en",
       },
     ]);
+  });
+});
+
+describe("buildTranslatedTrackUrl", () => {
+  it("appends or replaces tlang and sets fmt=json3", () => {
+    const url = buildTranslatedTrackUrl(
+      "https://www.youtube.com/api/timedtext?v=abc&lang=vi&tlang=fr",
+      "de",
+    );
+    const parsed = new URL(url);
+    expect(parsed.searchParams.get("tlang")).toBe("de");
+    expect(parsed.searchParams.get("fmt")).toBe("json3");
+    expect(parsed.searchParams.get("v")).toBe("abc");
   });
 });

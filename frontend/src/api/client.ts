@@ -2,6 +2,8 @@ import type {
   AnnotateResponse,
   CurriculumResponse,
   DeleteResponse,
+  EncounteredWordFilter,
+  EncounteredWordsResponse,
   ExamAnswerItem,
   ExamMode,
   ExamStartResponse,
@@ -39,6 +41,7 @@ import type {
   TextbooksSummaryResponse,
   ThemeMode,
   TickerItem,
+  VocabEncounterResponse,
   VocabExpandResponse,
   WordLookupResponse,
 } from "../types";
@@ -144,6 +147,45 @@ export function saveVocabWord(payload: {
       example_vi: payload.example_vi ?? "",
     }),
   });
+}
+
+export function recordWordEncounter(payload: {
+  vocab_ids?: string[];
+  words?: Array<Record<string, unknown>>;
+  source?: string;
+}): Promise<VocabEncounterResponse> {
+  return requestJson<VocabEncounterResponse>("/vocab/encounter", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      vocab_ids: payload.vocab_ids ?? [],
+      words: payload.words ?? [],
+      source: payload.source ?? "learn",
+    }),
+  });
+}
+
+export function getEncounteredWords(params?: {
+  search?: string;
+  filter?: EncounteredWordFilter;
+  stage?: string;
+  limit?: number;
+}): Promise<EncounteredWordsResponse> {
+  const query = new URLSearchParams();
+  if (params?.search?.trim()) {
+    query.set("search", params.search.trim());
+  }
+  if (params?.filter) {
+    query.set("filter", params.filter);
+  }
+  if (params?.stage?.trim()) {
+    query.set("stage", params.stage.trim());
+  }
+  if (typeof params?.limit === "number") {
+    query.set("limit", String(params.limit));
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return requestJson<EncounteredWordsResponse>(`/vocab/encountered${suffix}`);
 }
 
 export function getNextExercise(

@@ -19,6 +19,7 @@ import type {
 } from "../types";
 import {
   alignAnyPrimaryTrack,
+  buildTranslatedTrackUrl,
   extractCaptionTracksFromHtml,
   findActiveCue,
   normalizeLiveCaptionText,
@@ -48,6 +49,7 @@ const STYLE_ID = "dc-native-caption-style";
 const HIDE_CLASS = "dc-hide-native-captions";
 const TOGGLE_BTN_ID = "dc-yt-toggle-btn";
 const ENRICH_WINDOW_SIZE = 20;
+const FIRST_ENRICH_WINDOW_SIZE = 6;
 const DEFAULT_NO_SUBS_DELAY_MS = 3500;
 const SHORTS_PLAYER_SELECTOR =
   "ytd-reel-video-renderer[is-active] #shorts-player, #shorts-player";
@@ -56,22 +58,43 @@ function buildEnrichmentWindows(
   cues: AlignedCue[],
   centerIndex: number,
   windowSize = ENRICH_WINDOW_SIZE,
+  firstWindowSize = FIRST_ENRICH_WINDOW_SIZE,
 ): AlignedCue[][] {
-  if (cues.length <= windowSize) return [cues];
-  const chunks: AlignedCue[][] = [];
-  for (let i = 0; i < cues.length; i += windowSize) {
-    chunks.push(cues.slice(i, i + windowSize));
-  }
+  if (cues.length <= firstWindowSize) return [cues];
   const safeCenter = Math.max(0, Math.min(cues.length - 1, centerIndex));
-  const startChunk = Math.floor(safeCenter / windowSize);
-  const ordered: AlignedCue[][] = [chunks[startChunk]];
-  for (let i = startChunk + 1; i < chunks.length; i += 1) {
-    ordered.push(chunks[i]);
+  const firstEnd = Math.min(cues.length, safeCenter + firstWindowSize);
+  const firstWindow = cues.slice(safeCenter, firstEnd);
+  const ordered: AlignedCue[][] = [firstWindow];
+
+  for (let i = firstEnd; i < cues.length; i += windowSize) {
+    ordered.push(cues.slice(i, i + windowSize));
   }
-  for (let i = startChunk - 1; i >= 0; i -= 1) {
-    ordered.push(chunks[i]);
+  for (let i = safeCenter; i > 0; i -= windowSize) {
+    const start = Math.max(0, i - windowSize);
+    ordered.push(cues.slice(start, i));
   }
   return ordered;
+}
+
+function isIdenticalTrackText(a: RawCue[], b: RawCue[]): boolean {
+  if (a.length === 0 || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].text.trim() !== b[i].text.trim()) return false;
+  }
+  return true;
+}
+
+function extractCaptionTracksFromDocument(
+  doc: Document,
+): CaptionTrackInfo[] | null {
+  const scripts = Array.from(doc.scripts ?? []);
+  for (const script of scripts) {
+    const content = script.textContent ?? "";
+    if (!content.includes('"captionTracks"')) continue;
+    const tracks = extractCaptionTracksFromHtml(content);
+    if (tracks.length > 0) return tracks;
+  }
+  return null;
 }
 
 function parseVideoIdFromLocation(loc: Location): string | null {
@@ -128,6 +151,9 @@ export class YouTubeSubtitleController {
   private lastCue: EnrichedCue | null = null;
   private hasRenderableSubtitles = false;
   private currentVideoId: string | null = null;
+  private initialPageVideoId: string | null = null;
+  private enrichedIndices = new Set<number>();
+  private indexToPos = new Map<number, number>();
   private navGeneration = 0;
   private pausedByExtension = false;
   private liveObserver: MutationObserver | null = null;
@@ -143,6 +169,7 @@ export class YouTubeSubtitleController {
   private destroyed = false;
 
   private readonly onTimeUpdate = () => this.syncActiveCue();
+  private readonly onSeeked = () => this.handleSeeked();
   private readonly onFullscreenChange = () => this.syncMountPlacement();
   private readonly onNavigateEvent = () => {
     const nextId = parseVideoIdFromLocation(this.deps.win.location);
@@ -223,6 +250,7 @@ export class YouTubeSubtitleController {
     }, 1000);
 
     const initialId = parseVideoIdFromLocation(this.deps.win.location);
+    this.initialPageVideoId = initialId;
     if (initialId) {
       void this.handleNavigate(initialId);
     }
@@ -244,6 +272,8 @@ export class YouTubeSubtitleController {
     this.activeCueIndex = -1;
     this.lastCue = null;
     this.hasRenderableSubtitles = false;
+    this.enrichedIndices.clear();
+    this.indexToPos.clear();
     this.lastLiveText = "";
     this.pendingLiveObserverGen = null;
     this.stopLiveObserver();
@@ -261,23 +291,62 @@ export class YouTubeSubtitleController {
 
     let aligned: AlignedCue[] = [];
     try {
-      const fetchHtml =
-        this.deps.fetchPageHtml ??
-        ((id: string) =>
-          fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`, {
-            credentials: "include",
-          }).then((r) => r.text()));
+      let tracks: CaptionTrackInfo[] | null = null;
+      if (this.initialPageVideoId && videoId === this.initialPageVideoId) {
+        tracks = extractCaptionTracksFromDocument(this.deps.doc);
+      }
+      this.initialPageVideoId = null;
 
-      const html = await fetchHtml(videoId);
-      if (this.destroyed || gen !== this.navGeneration) return;
+      if (!tracks) {
+        const fetchHtml =
+          this.deps.fetchPageHtml ??
+          ((id: string) =>
+            fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`, {
+              credentials: "include",
+            }).then((r) => r.text()));
 
-      const tracks = extractCaptionTracksFromHtml(html);
+        const html = await fetchHtml(videoId);
+        if (this.destroyed || gen !== this.navGeneration) return;
+        tracks = extractCaptionTracksFromHtml(html);
+      }
+
       const selected = selectPreferredTracks(tracks);
-      if (!selected.de && !selected.en && !selected.vi) {
+      const primaryTrack =
+        selected.de ?? selected.vi ?? selected.en ?? tracks[0];
+      if (!primaryTrack) {
         this.startLiveObserver(gen);
         this.scheduleNoSubsStudyMode(gen);
         return;
       }
+
+      const canTranslate = primaryTrack.isTranslatable !== false;
+      const deTrack =
+        selected.de ??
+        (canTranslate
+          ? {
+              ...primaryTrack,
+              baseUrl: buildTranslatedTrackUrl(primaryTrack.baseUrl, "de"),
+              languageCode: "de",
+            }
+          : undefined);
+      const viTrack =
+        selected.vi ??
+        (canTranslate
+          ? {
+              ...primaryTrack,
+              baseUrl: buildTranslatedTrackUrl(primaryTrack.baseUrl, "vi"),
+              languageCode: "vi",
+            }
+          : undefined);
+      const enTrack =
+        selected.en ??
+        (canTranslate
+          ? {
+              ...primaryTrack,
+              baseUrl: buildTranslatedTrackUrl(primaryTrack.baseUrl, "en"),
+              languageCode: "en",
+            }
+          : undefined);
 
       const fetchTrack =
         this.deps.fetchTrackText ??
@@ -287,23 +356,26 @@ export class YouTubeSubtitleController {
           }).then((r) => r.text()));
 
       const [deRaw, viRaw, enRaw] = await Promise.all([
-        selected.de
-          ? fetchTrack(selected.de).catch(() => "")
-          : Promise.resolve(""),
-        selected.vi
-          ? fetchTrack(selected.vi).catch(() => "")
-          : Promise.resolve(""),
-        selected.en
-          ? fetchTrack(selected.en).catch(() => "")
-          : Promise.resolve(""),
+        deTrack ? fetchTrack(deTrack).catch(() => "") : Promise.resolve(""),
+        viTrack ? fetchTrack(viTrack).catch(() => "") : Promise.resolve(""),
+        enTrack ? fetchTrack(enTrack).catch(() => "") : Promise.resolve(""),
       ]);
       if (this.destroyed || gen !== this.navGeneration) return;
 
-      aligned = alignAnyPrimaryTrack(
-        parseTrackPayload(deRaw),
-        parseTrackPayload(viRaw),
-        parseTrackPayload(enRaw),
-      );
+      let deCues = parseTrackPayload(deRaw);
+      const viCues = parseTrackPayload(viRaw);
+      const enCues = parseTrackPayload(enRaw);
+      // If YouTube returned an untranslated copy for a tlang=de fallback, clear deCues so backend translates properly
+      if (
+        !selected.de &&
+        deCues.length > 0 &&
+        (isIdenticalTrackText(deCues, enCues) ||
+          isIdenticalTrackText(deCues, viCues))
+      ) {
+        deCues = [];
+      }
+
+      aligned = alignAnyPrimaryTrack(deCues, viCues, enCues);
     } catch {
       if (this.destroyed || gen !== this.navGeneration) return;
       this.startLiveObserver(gen);
@@ -320,6 +392,8 @@ export class YouTubeSubtitleController {
     // Show raw cues immediately while Local Brain enriches progressively
     this.cues = toFallbackEnriched(aligned);
     this.hasRenderableSubtitles = this.cues.length > 0;
+    this.indexToPos = new Map<number, number>();
+    this.cues.forEach((cue, pos) => this.indexToPos.set(cue.index, pos));
     this.syncNativeCaptionVisibility();
     this.syncActiveCue();
 
@@ -330,32 +404,27 @@ export class YouTubeSubtitleController {
       aligned,
       centerIdx,
       ENRICH_WINDOW_SIZE,
+      FIRST_ENRICH_WINDOW_SIZE,
     );
-    const indexToPos = new Map<number, number>();
-    this.cues.forEach((cue, pos) => indexToPos.set(cue.index, pos));
 
     for (const batch of windows) {
+      const pendingBatch = batch.filter(
+        (cue) => !this.enrichedIndices.has(cue.index),
+      );
+      if (pendingBatch.length === 0) continue;
+
       const response = await this.deps.sendMessage({
         type: "ENRICH_CUES",
         backendUrl: this.settings.backendUrl,
         videoId,
         videoTitle: this.getCleanVideoTitle(),
         includeTranslations: true,
-        cues: batch,
+        cues: pendingBatch,
       });
       if (this.destroyed || gen !== this.navGeneration) return;
 
       if (response.ok) {
-        const data = response.data as EnrichResponse;
-        for (const enriched of data.cues) {
-          const pos = indexToPos.get(enriched.index);
-          if (pos !== undefined) {
-            this.cues[pos] = enriched;
-          }
-        }
-        this.overlay?.setOffline(false);
-        this.activeCueIndex = -1;
-        this.syncActiveCue();
+        this.applyEnrichedResponse(response.data as EnrichResponse);
       } else if (response.offline) {
         this.overlay?.setOffline(true);
         break;
@@ -388,6 +457,7 @@ export class YouTubeSubtitleController {
     );
     this.deps.win.removeEventListener("popstate", this.onNavigateEvent);
     this.video?.removeEventListener("timeupdate", this.onTimeUpdate);
+    this.video?.removeEventListener("seeked", this.onSeeked);
     this.player?.classList.remove(HIDE_CLASS);
     this.deps.doc.getElementById(TOGGLE_BTN_ID)?.remove();
     this.overlay?.destroy();
@@ -588,8 +658,10 @@ export class YouTubeSubtitleController {
     const video = player.querySelector("video") as HTMLVideoElement | null;
     if (video && video !== this.video) {
       this.video?.removeEventListener("timeupdate", this.onTimeUpdate);
+      this.video?.removeEventListener("seeked", this.onSeeked);
       this.video = video;
       this.video.addEventListener("timeupdate", this.onTimeUpdate);
+      this.video.addEventListener("seeked", this.onSeeked);
     }
 
     if (
@@ -644,6 +716,59 @@ export class YouTubeSubtitleController {
     if (!btn) return;
     btn.setAttribute("aria-pressed", String(this.settings.enabled));
     btn.style.opacity = this.settings.enabled ? "1" : "0.5";
+  }
+
+  private applyEnrichedResponse(data: EnrichResponse): void {
+    for (const enriched of data.cues) {
+      this.enrichedIndices.add(enriched.index);
+      const pos = this.indexToPos.get(enriched.index);
+      if (pos !== undefined) {
+        this.cues[pos] = enriched;
+      }
+    }
+    this.overlay?.setOffline(false);
+    this.activeCueIndex = -1;
+    this.syncActiveCue();
+  }
+
+  private handleSeeked(): void {
+    this.syncActiveCue();
+    if (!this.video || this.cues.length === 0 || !this.currentVideoId) return;
+    const timeMs = Math.round(this.video.currentTime * 1000);
+    const idx = findActiveCue(this.cues, timeMs);
+    if (idx < 0 || this.enrichedIndices.has(this.cues[idx].index)) return;
+
+    const gen = this.navGeneration;
+    const videoId = this.currentVideoId;
+    const microBatch = this.cues
+      .slice(idx, Math.min(this.cues.length, idx + FIRST_ENRICH_WINDOW_SIZE))
+      .filter((cue) => !this.enrichedIndices.has(cue.index))
+      .map((cue) => ({
+        index: cue.index,
+        start_ms: cue.start_ms,
+        end_ms: cue.end_ms,
+        text_de: cue.text_de,
+        text_en: cue.text_en,
+        text_vi: cue.text_vi,
+        source_lang: cue.source_lang,
+      }));
+    if (microBatch.length === 0) return;
+
+    void this.deps
+      .sendMessage({
+        type: "ENRICH_CUES",
+        backendUrl: this.settings.backendUrl,
+        videoId,
+        videoTitle: this.getCleanVideoTitle(),
+        includeTranslations: true,
+        cues: microBatch,
+      })
+      .then((res) => {
+        if (this.destroyed || gen !== this.navGeneration) return;
+        if (res.ok) {
+          this.applyEnrichedResponse(res.data as EnrichResponse);
+        }
+      });
   }
 
   private syncActiveCue(): void {

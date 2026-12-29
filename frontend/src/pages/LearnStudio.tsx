@@ -8,15 +8,19 @@ import {
   Eye,
   Plus,
   RotateCcw,
+  Search,
   Volume2,
 } from "lucide-react";
 import {
   annotateText,
   expandStageVocab,
   getCurriculum,
+  getEncounteredWords,
   getImmersionDigest,
   getStages,
   promoteImmersionWords,
+  recordWordEncounter,
+  saveVocabWord,
 } from "../api/client";
 import { GermanAnnotatedText } from "../components/GermanAnnotatedText";
 import { UmlautBar } from "../components/UmlautBar";
@@ -24,6 +28,9 @@ import { playGermanTts } from "../utils/tts";
 import type {
   AnnotatedToken,
   CurriculumResponse,
+  EncounteredWordFilter,
+  EncounteredWordItem,
+  EncounteredWordsResponse,
   ImmersionDigestResponse,
   ImmersionVocabWord,
   PracticeSource,
@@ -44,6 +51,29 @@ const STAGES = [
 
 const ROUND_SIZES = [3, 5, 8, 10] as const;
 
+const WRITE_REP_STORAGE_KEY = "dc_write_rep_target";
+const WRITE_REP_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 1, label: "1x" },
+  { value: 3, label: "3x" },
+  { value: 5, label: "5x" },
+  { value: 10, label: "10x" },
+  { value: 0, label: "Unlimited" },
+];
+
+function loadWriteRepTarget(): number {
+  try {
+    const raw = window.localStorage.getItem(WRITE_REP_STORAGE_KEY);
+    if (raw === null) return 1;
+    const parsed = Number(raw);
+    if (WRITE_REP_OPTIONS.some((opt) => opt.value === parsed)) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 1;
+}
+
 const EXPAND_TOPICS = [
   "Everyday life",
   "Food & dining",
@@ -53,8 +83,44 @@ const EXPAND_TOPICS = [
   "Conversation",
 ] as const;
 
-type StudyView = "guided" | "grammar" | "vocab" | "videos" | "reader";
+type StudyView = "guided" | "seen" | "grammar" | "vocab" | "videos" | "reader";
 type GuidedStep = "teach" | "remember" | "exercise";
+
+const ENCOUNTER_SOURCE_LABELS: Record<string, string> = {
+  youtube: "Video",
+  learn: "Learn",
+  practice: "Practice",
+  lookup: "Lookup",
+  saved: "Saved",
+  habit: "Habit",
+  ticker: "Ticker",
+};
+
+function formatEncounterFooter(item: EncounteredWordItem): string {
+  const parts = [item.stage_code || "A1.1", `Seen ${item.seen_count}x`];
+  if (item.sources.length > 0) {
+    parts.push(
+      item.sources.map((s) => ENCOUNTER_SOURCE_LABELS[s] ?? s).join(", "),
+    );
+  }
+  if (item.attempts > 0) {
+    const pct = Math.round((item.correct_count / item.attempts) * 100);
+    parts.push(`${pct}% accuracy`);
+  } else {
+    parts.push("Not practiced yet");
+  }
+  return parts.join(" · ");
+}
+
+function isWeakEncounter(item: EncounteredWordItem): boolean {
+  if (
+    item.attempts > 0 &&
+    (item.mastery_score < 0.65 || item.correct_count < item.attempts)
+  ) {
+    return true;
+  }
+  return item.attempts === 0 && item.seen_count >= 2;
+}
 
 const SURVIVAL_SCENARIOS: Array<{
   id: string;
@@ -165,6 +231,11 @@ export function LearnStudio({
   const [teachTyped, setTeachTyped] = useState<string>("");
   const [rememberTyped, setRememberTyped] = useState<string>("");
   const [rememberPostTyped, setRememberPostTyped] = useState<string>("");
+  const [repTarget, setRepTarget] = useState<number>(() =>
+    loadWriteRepTarget(),
+  );
+  const [teachRepCount, setTeachRepCount] = useState<number>(0);
+  const [rememberRepCount, setRememberRepCount] = useState<number>(0);
   const [rememberHint, setRememberHint] = useState<string | null>(null);
   const [rememberBanner, setRememberBanner] = useState<{
     kind: "ok" | "warn";
@@ -173,6 +244,20 @@ export function LearnStudio({
   const teachInputRef = useRef<HTMLInputElement | null>(null);
   const rememberInputRef = useRef<HTMLInputElement | null>(null);
   const rememberPostInputRef = useRef<HTMLInputElement | null>(null);
+  const recordedTeachIdsRef = useRef<Set<string>>(new Set());
+
+  // Seen words personal wordbook state
+  const [seenData, setSeenData] = useState<EncounteredWordsResponse | null>(
+    null,
+  );
+  const [seenLoading, setSeenLoading] = useState(false);
+  const [seenError, setSeenError] = useState<string | null>(null);
+  const [seenSearch, setSeenSearch] = useState("");
+  const [seenFilter, setSeenFilter] = useState<EncounteredWordFilter>("all");
+  const [drillingWeak, setDrillingWeak] = useState(false);
+  const [practiceWordKey, setPracticeWordKey] = useState<string | null>(null);
+  const [practiceWordTyped, setPracticeWordTyped] = useState("");
+  const practiceWordInputRef = useRef<HTMLInputElement | null>(null);
 
   // Vocab expansion state
   const [expandTopic, setExpandTopic] = useState<string>(EXPAND_TOPICS[0]);
@@ -245,6 +330,8 @@ export function LearnStudio({
     setTeachTyped("");
     setRememberTyped("");
     setRememberPostTyped("");
+    setTeachRepCount(0);
+    setRememberRepCount(0);
     setRememberHint(null);
     setRememberBanner(null);
   }, []);
@@ -353,7 +440,98 @@ export function LearnStudio({
 
   useEffect(() => {
     setTeachTyped("");
+    setTeachRepCount(0);
   }, [activeTeachWord?.id]);
+
+  useEffect(() => {
+    if (view !== "guided" || guidedStep !== "teach" || !activeTeachWord) return;
+    if (recordedTeachIdsRef.current.has(activeTeachWord.id)) return;
+    recordedTeachIdsRef.current.add(activeTeachWord.id);
+    void recordWordEncounter({
+      vocab_ids: [activeTeachWord.id],
+      source: "learn",
+    }).catch(() => undefined);
+  }, [view, guidedStep, activeTeachWord]);
+
+  useEffect(() => {
+    if (view !== "seen") return;
+    let cancelled = false;
+    setSeenLoading(true);
+    setSeenError(null);
+    void getEncounteredWords({
+      search: seenSearch,
+      filter: seenFilter,
+    })
+      .then((data) => {
+        if (!cancelled) setSeenData(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSeenError(
+            err instanceof Error
+              ? err.message
+              : "Could not load your seen words.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSeenLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, seenSearch, seenFilter]);
+
+  async function handleDrillWeakWords() {
+    const items = seenData?.items ?? [];
+    if (items.length === 0) return;
+    const weakItems = items.filter(isWeakEncounter);
+    const candidates = (
+      weakItems.length > 0
+        ? weakItems
+        : items.filter((item) => item.status !== "mastered")
+    ).slice(0, 10);
+    const pool = (candidates.length > 0 ? candidates : items).slice(0, 10);
+
+    const existingIds = pool
+      .map((item) => item.vocab_id)
+      .filter((id): id is string => Boolean(id));
+    if (existingIds.length > 0) {
+      onStartPractice(activeStage, "stage", existingIds.slice(0, 10));
+      return;
+    }
+
+    setDrillingWeak(true);
+    setSeenError(null);
+    try {
+      const saved = await Promise.all(
+        pool.map((item) =>
+          saveVocabWord({
+            lemma: item.lemma,
+            article: item.article,
+            plural: item.plural,
+            en: item.en,
+            vi: item.vi,
+            example_de: item.example_de,
+            example_en: item.example_en,
+            example_vi: item.example_vi,
+          }),
+        ),
+      );
+      const ids = saved.map((res) => res.vocab_id).filter(Boolean);
+      if (ids.length > 0) {
+        onStartPractice(activeStage, "stage", ids);
+      }
+    } catch (err) {
+      setSeenError(
+        err instanceof Error
+          ? err.message
+          : "Could not prepare weak words for practice.",
+      );
+    } finally {
+      setDrillingWeak(false);
+    }
+  }
 
   function insertUmlaut(
     char: string,
@@ -375,6 +553,60 @@ export function LearnStudio({
     });
   }
 
+  function handleChangeRepTarget(next: number) {
+    setRepTarget(next);
+    try {
+      window.localStorage.setItem(WRITE_REP_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function handleLogTeachRep(expected: string) {
+    setTeachRepCount((c) => c + 1);
+    playTts(expected, 1.0);
+    setTeachTyped("");
+    requestAnimationFrame(() => teachInputRef.current?.focus());
+  }
+
+  function handleLogRememberRep(expected: string) {
+    setRememberRepCount((c) => c + 1);
+    playTts(expected, 1.0);
+    setRememberPostTyped("");
+    requestAnimationFrame(() => rememberPostInputRef.current?.focus());
+  }
+
+  function renderRepTargetSelect(id: string) {
+    return (
+      <div className="flex shrink-0 items-center gap-2">
+        <label
+          htmlFor={id}
+          className="text-type-sm font-medium whitespace-nowrap"
+          style={{ color: "var(--muted)" }}
+        >
+          Writing reps
+        </label>
+        <select
+          id={id}
+          value={repTarget}
+          onChange={(e) => handleChangeRepTarget(Number(e.target.value))}
+          className="min-h-11 cursor-pointer rounded-md border px-3 text-type-sm font-medium"
+          style={{
+            backgroundColor: "var(--surface)",
+            borderColor: "var(--border-strong)",
+            color: "var(--text)",
+          }}
+        >
+          {WRITE_REP_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+
   function handleCheckRememberAnswer() {
     if (!activeRecallWord) return;
     const expected = getExpectedVocabText(activeRecallWord);
@@ -386,6 +618,7 @@ export function LearnStudio({
     const status = checkTypedVocabMatch(trimmed, activeRecallWord);
     if (status === "exact") {
       setRememberHint(null);
+      setRememberRepCount(1);
       setRememberBanner({
         kind: "ok",
         text: `Typed from memory: ${expected}!`,
@@ -432,6 +665,7 @@ export function LearnStudio({
     setRevealed(false);
     setRememberTyped("");
     setRememberPostTyped("");
+    setRememberRepCount(0);
     setRememberHint(null);
     setRememberBanner(null);
     setGuidedStep("remember");
@@ -444,6 +678,7 @@ export function LearnStudio({
     setRevealed(false);
     setRememberTyped("");
     setRememberPostTyped("");
+    setRememberRepCount(0);
     setRememberHint(null);
     setRememberBanner(null);
   }
@@ -458,6 +693,7 @@ export function LearnStudio({
     setRevealed(false);
     setRememberTyped("");
     setRememberPostTyped("");
+    setRememberRepCount(0);
     setRememberHint(null);
     setRememberBanner(null);
     if (rest.length === 0) {
@@ -632,7 +868,7 @@ export function LearnStudio({
           </div>
 
           <div
-            className="inline-flex flex-wrap items-center gap-1 rounded-md border p-1"
+            className="inline-flex flex-wrap items-center gap-0.5 rounded-md border p-1"
             role="group"
             aria-label="Study view"
             style={{
@@ -642,7 +878,7 @@ export function LearnStudio({
           >
             <button
               type="button"
-              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-3 text-type-sm font-medium ${view === "guided" ? "bauhaus-btn-primary" : "border border-transparent"}`}
+              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-2.5 text-type-sm font-medium ${view === "guided" ? "bauhaus-btn-primary" : "border border-transparent"}`}
               aria-pressed={view === "guided"}
               onClick={() => setView("guided")}
               style={view === "guided" ? undefined : { color: "var(--text)" }}
@@ -651,7 +887,16 @@ export function LearnStudio({
             </button>
             <button
               type="button"
-              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-3 text-type-sm font-medium ${view === "grammar" ? "bauhaus-btn-primary" : "border border-transparent"}`}
+              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-2.5 text-type-sm font-medium ${view === "seen" ? "bauhaus-btn-primary" : "border border-transparent"}`}
+              aria-pressed={view === "seen"}
+              onClick={() => setView("seen")}
+              style={view === "seen" ? undefined : { color: "var(--text)" }}
+            >
+              Seen words
+            </button>
+            <button
+              type="button"
+              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-2.5 text-type-sm font-medium ${view === "grammar" ? "bauhaus-btn-primary" : "border border-transparent"}`}
               aria-pressed={view === "grammar"}
               onClick={() => setView("grammar")}
               style={view === "grammar" ? undefined : { color: "var(--text)" }}
@@ -660,7 +905,7 @@ export function LearnStudio({
             </button>
             <button
               type="button"
-              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-3 text-type-sm font-medium ${view === "vocab" ? "bauhaus-btn-primary" : "border border-transparent"}`}
+              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-2.5 text-type-sm font-medium ${view === "vocab" ? "bauhaus-btn-primary" : "border border-transparent"}`}
               aria-pressed={view === "vocab"}
               onClick={() => setView("vocab")}
               style={view === "vocab" ? undefined : { color: "var(--text)" }}
@@ -669,7 +914,7 @@ export function LearnStudio({
             </button>
             <button
               type="button"
-              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-3 text-type-sm font-medium ${view === "videos" ? "bauhaus-btn-primary" : "border border-transparent"}`}
+              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-2.5 text-type-sm font-medium ${view === "videos" ? "bauhaus-btn-primary" : "border border-transparent"}`}
               aria-pressed={view === "videos"}
               onClick={() => setView("videos")}
               style={view === "videos" ? undefined : { color: "var(--text)" }}
@@ -678,7 +923,7 @@ export function LearnStudio({
             </button>
             <button
               type="button"
-              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-3 text-type-sm font-medium ${view === "reader" ? "bauhaus-btn-primary" : "border border-transparent"}`}
+              className={`ui-transition min-h-9 shrink-0 cursor-pointer whitespace-nowrap rounded px-2.5 text-type-sm font-medium ${view === "reader" ? "bauhaus-btn-primary" : "border border-transparent"}`}
               aria-pressed={view === "reader"}
               onClick={() => setView("reader")}
               style={view === "reader" ? undefined : { color: "var(--text)" }}
@@ -688,7 +933,7 @@ export function LearnStudio({
           </div>
         </div>
 
-        {view !== "videos" && view !== "reader" && (
+        {view !== "seen" && view !== "videos" && view !== "reader" && (
           <button
             type="button"
             className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-semibold"
@@ -700,29 +945,32 @@ export function LearnStudio({
         )}
       </div>
 
-      {curriculum && view !== "videos" && view !== "reader" && (
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div className="space-y-0.5">
-            <h1 className="text-type-heading font-semibold">
-              {curriculum.stage.code}: {curriculum.stage.title_de}
-            </h1>
-            <p className="text-type-sm m-0" style={{ color: "var(--muted)" }}>
-              {curriculum.stage.title_en} · {curriculum.stage.title_vi}
-            </p>
+      {curriculum &&
+        view !== "seen" &&
+        view !== "videos" &&
+        view !== "reader" && (
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="space-y-0.5">
+              <h1 className="text-type-heading font-semibold">
+                {curriculum.stage.code}: {curriculum.stage.title_de}
+              </h1>
+              <p className="text-type-sm m-0" style={{ color: "var(--muted)" }}>
+                {curriculum.stage.title_en} · {curriculum.stage.title_vi}
+              </p>
+            </div>
+            {stageSummary && (
+              <p
+                className="text-type-sm m-0 tabular-nums"
+                style={{ color: "var(--muted)" }}
+              >
+                {vocab.length} words · {stageSummary.mastered_concepts}/
+                {stageSummary.concept_count} mastered
+              </p>
+            )}
           </div>
-          {stageSummary && (
-            <p
-              className="text-type-sm m-0 tabular-nums"
-              style={{ color: "var(--muted)" }}
-            >
-              {vocab.length} words · {stageSummary.mastered_concepts}/
-              {stageSummary.concept_count} mastered
-            </p>
-          )}
-        </div>
-      )}
+        )}
 
-      {error && view !== "videos" && view !== "reader" && (
+      {error && view !== "seen" && view !== "videos" && view !== "reader" && (
         <p
           role="alert"
           className="status-err m-0 rounded-md border px-4 py-3 text-type-sm"
@@ -731,10 +979,348 @@ export function LearnStudio({
         </p>
       )}
 
-      {loading && view !== "videos" && view !== "reader" && (
+      {loading && view !== "seen" && view !== "videos" && view !== "reader" && (
         <p className="text-type-body m-0" style={{ color: "var(--muted)" }}>
           Loading lessons for {activeStage}...
         </p>
+      )}
+
+      {view === "seen" && (
+        <div className="space-y-5">
+          <h1 className="text-type-heading font-semibold">Seen words</h1>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[220px] flex-1">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+                aria-hidden="true"
+                style={{ color: "var(--muted)" }}
+              />
+              <input
+                type="search"
+                aria-label="Search encountered words"
+                value={seenSearch}
+                onChange={(e) => setSeenSearch(e.target.value)}
+                placeholder="Search German, English, or Tiếng Việt..."
+                className="min-h-11 w-full rounded-md border py-2 pr-3 pl-9 text-type-sm"
+                style={{
+                  backgroundColor: "var(--surface)",
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text)",
+                }}
+              />
+            </div>
+
+            <select
+              aria-label="Filter encountered words"
+              value={seenFilter}
+              onChange={(e) =>
+                setSeenFilter(e.target.value as EncounteredWordFilter)
+              }
+              className="min-h-11 shrink-0 cursor-pointer rounded-md border px-3 text-type-sm font-medium"
+              style={{
+                backgroundColor: "var(--surface)",
+                borderColor: "var(--border-strong)",
+                color: "var(--text)",
+              }}
+            >
+              <option value="all">
+                All encountered ({seenData?.counts.all ?? 0})
+              </option>
+              <option value="weak">
+                Needs review ({seenData?.counts.weak ?? 0})
+              </option>
+              <option value="learned">Studied & practiced</option>
+              <option value="media">
+                From videos ({seenData?.counts.media ?? 0})
+              </option>
+              <option value="lookup">
+                Looked up ({seenData?.counts.lookup ?? 0})
+              </option>
+            </select>
+
+            <button
+              type="button"
+              className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-4 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={drillingWeak || (seenData?.items.length ?? 0) === 0}
+              onClick={() => void handleDrillWeakWords()}
+            >
+              <span>{drillingWeak ? "Preparing..." : "Drill weak words"}</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {seenError && (
+            <p
+              role="alert"
+              className="status-err m-0 rounded-md border px-4 py-3 text-type-sm"
+            >
+              {seenError}
+            </p>
+          )}
+
+          {seenLoading && !seenData && (
+            <p className="text-type-body m-0" style={{ color: "var(--muted)" }}>
+              Loading your encountered words...
+            </p>
+          )}
+
+          {!seenLoading && seenData && seenData.items.length === 0 && (
+            <div
+              className="rounded-xl border p-6"
+              style={{
+                backgroundColor: "var(--surface)",
+                borderColor: "var(--border)",
+              }}
+            >
+              <p
+                className="text-type-body m-0 max-w-[65ch]"
+                style={{ color: "var(--muted)" }}
+              >
+                {seenSearch.trim() || seenFilter !== "all"
+                  ? "No encountered words match your current search or filter."
+                  : "Words you view in Guided session, practice in exercises, look up, or hear in YouTube videos will appear here automatically."}
+              </p>
+            </div>
+          )}
+
+          {seenData && seenData.items.length > 0 && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {seenData.items.map((item) => {
+                const speakText = item.article
+                  ? `${item.article} ${item.lemma}`
+                  : item.lemma;
+                const isPracticing = practiceWordKey === item.word_key;
+                const practiceVocab: VocabItem = {
+                  id: item.vocab_id ?? item.word_key,
+                  stage_code: item.stage_code,
+                  lemma: item.lemma,
+                  article: item.article || null,
+                  plural: item.plural,
+                  pos: item.pos || "noun",
+                  en: item.en,
+                  vi: item.vi,
+                  example_de: item.example_de,
+                  example_en: item.example_en,
+                  example_vi: item.example_vi,
+                };
+                const matchStatus =
+                  isPracticing && practiceWordTyped.trim()
+                    ? checkTypedVocabMatch(practiceWordTyped, practiceVocab)
+                    : null;
+                const expectedText = getExpectedVocabText(practiceVocab);
+
+                return (
+                  <article
+                    key={item.word_key}
+                    className="flex flex-col justify-between gap-3 rounded-xl border p-4"
+                    style={{
+                      backgroundColor: "var(--surface)",
+                      borderColor: "var(--border)",
+                    }}
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            {item.article ? (
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-type-sm font-semibold gender-${item.article}`}
+                              >
+                                {item.article}
+                              </span>
+                            ) : item.pos ? (
+                              <span
+                                className="text-type-sm font-medium"
+                                style={{ color: "var(--muted)" }}
+                              >
+                                {item.pos}
+                              </span>
+                            ) : null}
+                            <span className="font-display text-type-body font-semibold">
+                              {item.lemma}
+                            </span>
+                          </div>
+                          {item.plural && (
+                            <p
+                              className="text-type-sm m-0"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              Plural: {item.plural}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                            type="button"
+                            onClick={() => playTts(speakText, 1.0)}
+                            aria-label={`Listen to ${item.lemma}`}
+                          >
+                            <Volume2 className="h-4 w-4" aria-hidden="true" />
+                            <span>Listen</span>
+                          </button>
+                          <button
+                            className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                            type="button"
+                            onClick={() => playTts(speakText, 0.75)}
+                            aria-label={`Slow audio for ${item.lemma}`}
+                          >
+                            <span>Slow</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-0.5">
+                        {item.en && (
+                          <p className="text-type-body m-0 font-medium">
+                            {item.en}
+                          </p>
+                        )}
+                        {item.vi && (
+                          <p
+                            className="text-type-sm m-0"
+                            style={{ color: "var(--muted)" }}
+                          >
+                            {item.vi}
+                          </p>
+                        )}
+                      </div>
+
+                      {item.example_de && (
+                        <div
+                          className="space-y-0.5 rounded-lg px-3 py-2.5"
+                          style={{ backgroundColor: "var(--surface-subtle)" }}
+                        >
+                          <p className="text-type-sm m-0 font-medium">
+                            {item.example_de}
+                          </p>
+                          {item.example_en && (
+                            <p
+                              className="text-type-sm m-0"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              {item.example_en}
+                            </p>
+                          )}
+                          {item.example_vi && (
+                            <p
+                              className="text-type-sm m-0"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              {item.example_vi}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      className="space-y-2.5 border-t pt-2.5"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p
+                          className="text-type-sm m-0 tabular-nums"
+                          style={{ color: "var(--muted)" }}
+                        >
+                          {formatEncounterFooter(item)}
+                        </p>
+                        <button
+                          type="button"
+                          className="bauhaus-btn-secondary ui-transition min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 text-type-sm font-medium"
+                          aria-label={
+                            isPracticing
+                              ? `Close writing practice for ${item.lemma}`
+                              : `Practice writing ${item.lemma}`
+                          }
+                          aria-expanded={isPracticing}
+                          onClick={() => {
+                            if (isPracticing) {
+                              setPracticeWordKey(null);
+                              setPracticeWordTyped("");
+                            } else {
+                              setPracticeWordKey(item.word_key);
+                              setPracticeWordTyped("");
+                            }
+                          }}
+                        >
+                          {isPracticing ? "Hide input" : "Practice writing"}
+                        </button>
+                      </div>
+
+                      {isPracticing && (
+                        <div className="space-y-2">
+                          <label
+                            htmlFor={`seen-write-${item.word_key}`}
+                            className="block text-type-sm font-medium"
+                            style={{ color: "var(--muted)" }}
+                          >
+                            Type {item.lemma} from memory
+                          </label>
+                          <input
+                            ref={practiceWordInputRef}
+                            id={`seen-write-${item.word_key}`}
+                            type="text"
+                            value={practiceWordTyped}
+                            onChange={(e) =>
+                              setPracticeWordTyped(e.target.value)
+                            }
+                            placeholder={`Type "${expectedText}"`}
+                            autoComplete="off"
+                            className="min-h-11 w-full rounded-md border px-3 text-type-sm"
+                            style={{
+                              backgroundColor: "var(--surface)",
+                              borderColor: "var(--border-strong)",
+                              color: "var(--text)",
+                            }}
+                          />
+                          <UmlautBar
+                            onInsert={(char) =>
+                              insertUmlaut(
+                                char,
+                                practiceWordTyped,
+                                setPracticeWordTyped,
+                                practiceWordInputRef.current,
+                              )
+                            }
+                          />
+                          {matchStatus === "exact" && (
+                            <p
+                              role="status"
+                              className="status-ok m-0 rounded-md border px-3 py-2 text-type-sm"
+                            >
+                              Matched: {expectedText}
+                            </p>
+                          )}
+                          {matchStatus === "missing_article" && (
+                            <p
+                              role="status"
+                              className="m-0 text-type-sm"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              Good: now include the article too: {expectedText}
+                            </p>
+                          )}
+                          {matchStatus === "case_mismatch" && (
+                            <p
+                              role="status"
+                              className="m-0 text-type-sm"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              Almost! Capitalize German nouns: {expectedText}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       {!loading && !error && view === "guided" && (
@@ -968,43 +1554,73 @@ export function LearnStudio({
                 const status = teachTyped.trim()
                   ? checkTypedVocabMatch(teachTyped, activeTeachWord)
                   : null;
+                const nextLabel =
+                  teachIndex < batch.length - 1 ? "next word" : "memory check";
+                const goalReached = repTarget > 0 && teachRepCount >= repTarget;
+                const isSingleDefault = repTarget === 1 && teachRepCount === 0;
+                const advanceTeach = () => {
+                  if (teachIndex < batch.length - 1) {
+                    setTeachIndex((i) => i + 1);
+                  } else {
+                    handleStartMemoryCheck();
+                  }
+                };
                 return (
                   <div
                     className="space-y-2.5 border-t pt-4"
                     style={{ borderColor: "var(--border)" }}
                   >
-                    <label
-                      htmlFor="teach-write-input"
-                      className="block text-type-sm font-medium"
-                      style={{ color: "var(--muted)" }}
-                    >
-                      Type it once to lock it into memory
-                    </label>
-                    <input
-                      ref={teachInputRef}
-                      id="teach-write-input"
-                      type="text"
-                      value={teachTyped}
-                      onChange={(e) => setTeachTyped(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && status === "exact") {
-                          e.preventDefault();
-                          if (teachIndex < batch.length - 1) {
-                            setTeachIndex((i) => i + 1);
-                          } else {
-                            handleStartMemoryCheck();
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="teach-write-input"
+                        className="block text-type-sm font-medium"
+                        style={{ color: "var(--muted)" }}
+                      >
+                        {repTarget === 1
+                          ? "Type it once to lock it into memory"
+                          : "Type it to lock it into memory"}
+                      </label>
+                      {renderRepTargetSelect("teach-rep-target")}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={teachInputRef}
+                        id="teach-write-input"
+                        type="text"
+                        value={teachTyped}
+                        onChange={(e) => setTeachTyped(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter") return;
+                          if (status === "exact") {
+                            e.preventDefault();
+                            if (isSingleDefault) {
+                              advanceTeach();
+                            } else {
+                              handleLogTeachRep(expected);
+                            }
+                          } else if (!teachTyped.trim() && goalReached) {
+                            e.preventDefault();
+                            advanceTeach();
                           }
-                        }
-                      }}
-                      placeholder={`Type "${expected}" (optional — press Enter when matched)`}
-                      autoComplete="off"
-                      className="min-h-11 w-full rounded-md border px-3.5 text-type-body"
-                      style={{
-                        backgroundColor: "var(--surface)",
-                        borderColor: "var(--border-strong)",
-                        color: "var(--text)",
-                      }}
-                    />
+                        }}
+                        placeholder={`Type "${expected}" (press Enter to log rep)`}
+                        autoComplete="off"
+                        className="min-h-11 min-w-0 flex-1 rounded-md border px-3.5 text-type-body"
+                        style={{
+                          backgroundColor: "var(--surface)",
+                          borderColor: "var(--border-strong)",
+                          color: "var(--text)",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={status !== "exact"}
+                        onClick={() => handleLogTeachRep(expected)}
+                      >
+                        Log rep
+                      </button>
+                    </div>
                     <UmlautBar
                       onInsert={(char) =>
                         insertUmlaut(
@@ -1015,15 +1631,29 @@ export function LearnStudio({
                         )
                       }
                     />
+                    {(repTarget !== 1 || teachRepCount > 0) && (
+                      <p
+                        role="status"
+                        className="text-type-sm m-0 tabular-nums"
+                        style={{
+                          color: goalReached ? "var(--accent)" : "var(--muted)",
+                        }}
+                      >
+                        {repTarget === 0
+                          ? `${teachRepCount} reps typed`
+                          : goalReached
+                            ? `Goal reached (${teachRepCount} / ${repTarget} reps) — keep typing more reps, or press Enter on empty box for ${nextLabel}`
+                            : `${teachRepCount} / ${repTarget} reps`}
+                      </p>
+                    )}
                     {status === "exact" && (
                       <p
                         role="status"
                         className="status-ok m-0 rounded-md border px-3 py-2 text-type-sm"
                       >
-                        Matched: {expected} — press Enter for{" "}
-                        {teachIndex < batch.length - 1
-                          ? "next word"
-                          : "memory check"}
+                        {isSingleDefault
+                          ? `Matched: ${expected} — press Enter for ${nextLabel}`
+                          : `Matched: ${expected} — press Enter to log rep`}
                       </p>
                     )}
                     {status === "missing_article" && (
@@ -1219,60 +1849,89 @@ export function LearnStudio({
 
                   {(() => {
                     const expected = getExpectedVocabText(activeRecallWord);
-                    const alreadyTypedExact =
-                      rememberBanner?.kind === "ok" ||
-                      checkTypedVocabMatch(
-                        rememberPostTyped,
-                        activeRecallWord,
-                      ) === "exact";
                     const postStatus = rememberPostTyped.trim()
                       ? checkTypedVocabMatch(
                           rememberPostTyped,
                           activeRecallWord,
                         )
                       : null;
+                    const goalReached =
+                      repTarget > 0 && rememberRepCount >= repTarget;
+                    const showPostInput =
+                      rememberBanner?.kind !== "ok" || repTarget !== 1;
+                    const canMarkRemembered =
+                      repTarget === 1 || repTarget === 0
+                        ? rememberBanner?.kind === "ok" ||
+                          postStatus === "exact" ||
+                          rememberRepCount >= 1
+                        : goalReached;
 
                     return (
                       <>
-                        {rememberBanner?.kind !== "ok" && (
+                        {showPostInput && (
                           <div
                             className="space-y-2.5 border-t pt-4"
                             style={{ borderColor: "var(--border)" }}
                           >
-                            <label
-                              htmlFor="remember-post-write-input"
-                              className="block text-type-sm font-medium"
-                              style={{ color: "var(--muted)" }}
-                            >
-                              Write it down once ({expected}) to unlock &ldquo;I
-                              remember it&rdquo;
-                            </label>
-                            <input
-                              ref={rememberPostInputRef}
-                              id="remember-post-write-input"
-                              type="text"
-                              value={rememberPostTyped}
-                              onChange={(e) =>
-                                setRememberPostTyped(e.target.value)
-                              }
-                              onKeyDown={(e) => {
-                                if (
-                                  e.key === "Enter" &&
-                                  postStatus === "exact"
-                                ) {
-                                  e.preventDefault();
-                                  handleRemembered();
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label
+                                htmlFor="remember-post-write-input"
+                                className="block text-type-sm font-medium"
+                                style={{ color: "var(--muted)" }}
+                              >
+                                {repTarget === 1
+                                  ? `Write it down once (${expected}) to unlock “I remember it”`
+                                  : `Write reps (${expected}) to lock it in`}
+                              </label>
+                              {renderRepTargetSelect("remember-rep-target")}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <input
+                                ref={rememberPostInputRef}
+                                id="remember-post-write-input"
+                                type="text"
+                                value={rememberPostTyped}
+                                onChange={(e) =>
+                                  setRememberPostTyped(e.target.value)
                                 }
-                              }}
-                              placeholder={`Type "${expected}"`}
-                              autoComplete="off"
-                              className="min-h-11 w-full rounded-md border px-3.5 text-type-body"
-                              style={{
-                                backgroundColor: "var(--surface)",
-                                borderColor: "var(--border-strong)",
-                                color: "var(--text)",
-                              }}
-                            />
+                                onKeyDown={(e) => {
+                                  if (e.key !== "Enter") return;
+                                  if (postStatus === "exact") {
+                                    e.preventDefault();
+                                    if (
+                                      repTarget === 1 &&
+                                      rememberRepCount === 0
+                                    ) {
+                                      handleRemembered();
+                                    } else {
+                                      handleLogRememberRep(expected);
+                                    }
+                                  } else if (
+                                    !rememberPostTyped.trim() &&
+                                    goalReached
+                                  ) {
+                                    e.preventDefault();
+                                    handleRemembered();
+                                  }
+                                }}
+                                placeholder={`Type "${expected}"`}
+                                autoComplete="off"
+                                className="min-h-11 min-w-0 flex-1 rounded-md border px-3.5 text-type-body"
+                                style={{
+                                  backgroundColor: "var(--surface)",
+                                  borderColor: "var(--border-strong)",
+                                  color: "var(--text)",
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="bauhaus-btn-secondary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md px-3.5 text-type-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                                disabled={postStatus !== "exact"}
+                                onClick={() => handleLogRememberRep(expected)}
+                              >
+                                Log rep
+                              </button>
+                            </div>
                             <UmlautBar
                               onInsert={(char) =>
                                 insertUmlaut(
@@ -1283,13 +1942,31 @@ export function LearnStudio({
                                 )
                               }
                             />
+                            {(repTarget !== 1 || rememberRepCount > 0) && (
+                              <p
+                                role="status"
+                                className="text-type-sm m-0 tabular-nums"
+                                style={{
+                                  color: goalReached
+                                    ? "var(--accent)"
+                                    : "var(--muted)",
+                                }}
+                              >
+                                {repTarget === 0
+                                  ? `${rememberRepCount} reps typed`
+                                  : goalReached
+                                    ? `Goal reached (${rememberRepCount} / ${repTarget} reps) — keep typing more reps, or press Enter on empty box for I remember it`
+                                    : `${rememberRepCount} / ${repTarget} reps`}
+                              </p>
+                            )}
                             {postStatus === "exact" && (
                               <p
                                 role="status"
                                 className="status-ok m-0 rounded-md border px-3 py-2 text-type-sm"
                               >
-                                Matched: {expected} — press Enter or click I
-                                remember it
+                                {repTarget === 1 && rememberRepCount === 0
+                                  ? `Matched: ${expected} — press Enter or click I remember it`
+                                  : `Matched: ${expected} — press Enter to log rep`}
                               </p>
                             )}
                             {postStatus === "missing_article" && (
@@ -1323,7 +2000,7 @@ export function LearnStudio({
                           </button>
                           <button
                             type="button"
-                            disabled={!alreadyTypedExact}
+                            disabled={!canMarkRemembered}
                             className="bauhaus-btn-primary ui-transition inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-5 text-type-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
                             onClick={handleRemembered}
                           >

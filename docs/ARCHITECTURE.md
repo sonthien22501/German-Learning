@@ -91,6 +91,8 @@ deutsch-companion/
 - `POST /api/immersion/promote` `{words?, top_n?: 10, stage_code?}` -> `{promoted_count, already_saved_count, vocab_ids, items}`
 - `POST /api/vocab/expand` `{stage_code, topic?, count?: 15}` -> `{stage_code, topic, gemini_enabled, added_count, skipped_duplicates, total_stage_vocab, items}`
 - `POST /api/vocab/save` `{lemma, article, plural?, en, vi, stage_code?, example_de?, example_en?, example_vi?}` -> `{vocab_id, already_saved, stage_code, lemma, article, plural, en, vi, example_de, example_en, example_vi}`
+- `POST /api/vocab/encounter` `{vocab_ids?, words?, source?}` -> `{recorded}` (logs personal wordbook encounters)
+- `GET /api/vocab/encountered?search=&filter=all&stage=&limit=200` -> `{total, counts, items: [...]}` (unified personal wordbook merging Learn, SRS, YouTube media hits, and dictionary lookups)
 - `GET /api/textbooks` -> `{books_dir, total_books, total_pages, completed_pages, coverage_pct, books: [...], totals: {...}}`
 - `POST /api/textbooks/scan` -> registers `*.pdf` under `DEUTSCH_BOOKS_DIR` (default `German/`) with contiguous `1..total_pages` pending rows
 - `GET /api/textbooks/{book_id}/ledger?status=&offset=0&limit=100` -> `{book, total_matching, missing_page_numbers, pages: [...]}`

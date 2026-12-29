@@ -992,9 +992,11 @@ describe("YouTubeSubtitleController", () => {
     controller.start();
     await controller.handleNavigate("long-vid");
 
-    expect(enrichBatches.length).toBe(3);
-    expect(enrichBatches[0].length).toBeLessThanOrEqual(20);
+    expect(enrichBatches.length).toBe(4);
+    expect(enrichBatches[0].length).toBeLessThanOrEqual(6);
     expect(enrichBatches[0]).toContain(22);
+    const covered = new Set(enrichBatches.flat());
+    expect(covered.size).toBe(45);
 
     controller.destroy();
   });
@@ -1143,6 +1145,149 @@ describe("YouTubeSubtitleController", () => {
     expect(root.textContent).toContain("No captions on this video");
     expect(root.textContent).toContain("Termin");
     expect(root.textContent).toContain("der");
+
+    window.history.replaceState({}, "", originalUrl || "/");
+    controller.destroy();
+  });
+
+  it("prefetches tlang=de and tlang=en in parallel on a Vietnamese-only video and renders trilingual cues immediately", async () => {
+    const { player, video } = setupYouTubeDom();
+    const tracksHtml = `<script>var ytInitialPlayerResponse={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?v=vi1&lang=vi","languageCode":"vi","isTranslatable":true}]};</script>`;
+    const viJson3 = JSON.stringify({
+      events: [
+        {
+          tStartMs: 1000,
+          dDurationMs: 3000,
+          segs: [{ utf8: "Hôm nay tôi uống cà phê." }],
+        },
+      ],
+    });
+    const deJson3 = JSON.stringify({
+      events: [
+        {
+          tStartMs: 1000,
+          dDurationMs: 3000,
+          segs: [{ utf8: "Heute trinke ich Kaffee." }],
+        },
+      ],
+    });
+    const enJson3 = JSON.stringify({
+      events: [
+        {
+          tStartMs: 1000,
+          dDurationMs: 3000,
+          segs: [{ utf8: "Today I drink coffee." }],
+        },
+      ],
+    });
+
+    const fetchedUrls: string[] = [];
+    const fetchTrackText = vi.fn().mockImplementation((track) => {
+      fetchedUrls.push(track.baseUrl);
+      if (track.baseUrl.includes("tlang=de")) return Promise.resolve(deJson3);
+      if (track.baseUrl.includes("tlang=en")) return Promise.resolve(enJson3);
+      return Promise.resolve(viJson3);
+    });
+
+    let resolveEnrich!: (res: BackgroundResponse) => void;
+    let notifyEnrichStarted!: () => void;
+    const enrichStarted = new Promise<void>((resolve) => {
+      notifyEnrichStarted = resolve;
+    });
+    const sendMessage = vi.fn().mockImplementation(
+      () =>
+        new Promise<BackgroundResponse>((resolve) => {
+          resolveEnrich = resolve;
+          notifyEnrichStarted();
+        }),
+    );
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml: vi.fn().mockResolvedValue(tracksHtml),
+      fetchTrackText,
+      sendMessage,
+    });
+
+    controller.start();
+    const navPromise = controller.handleNavigate("vi1");
+    await enrichStarted;
+    video.dispatchEvent(new Event("timeupdate"));
+
+    // All 3 tracks fetched upfront via parallel tlang
+    expect(fetchedUrls.some((u) => u.includes("tlang=de"))).toBe(true);
+    expect(fetchedUrls.some((u) => u.includes("tlang=en"))).toBe(true);
+    expect(
+      fetchedUrls.some((u) => u.includes("lang=vi") && !u.includes("tlang=")),
+    ).toBe(true);
+
+    // Rendered immediately BEFORE Local Brain ENRICH_CUES resolves
+    const root = (player.querySelector("[data-dc-overlay]") as HTMLElement)
+      .shadowRoot!;
+    expect(root.querySelector(".dc-line-de")?.textContent).toContain(
+      "Heute trinke ich Kaffee.",
+    );
+    expect(root.querySelector(".dc-line-vi")?.textContent).toBe(
+      "Hôm nay tôi uống cà phê.",
+    );
+    expect(root.querySelector(".dc-line-en")?.textContent).toBe(
+      "Today I drink coffee.",
+    );
+
+    resolveEnrich({
+      ok: true,
+      data: {
+        video_id: "vi1",
+        gemini_enabled: true,
+        cues: [makeEnrichedCue("Heute trinke ich Kaffee.", 1000, 4000)],
+      },
+    });
+    await navPromise;
+    controller.destroy();
+  });
+
+  it("extracts captionTracks directly from initial page DOM scripts before calling fetchPageHtml", async () => {
+    const originalUrl = window.location.pathname + window.location.search;
+    window.history.replaceState({}, "", "/watch?v=domtrack1");
+    setupYouTubeDom();
+    const script = document.createElement("script");
+    script.textContent = `var ytInitialPlayerResponse = {"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?v=domtrack1&lang=de","languageCode":"de"}]};`;
+    document.body.appendChild(script);
+
+    const fetchPageHtml = vi.fn().mockResolvedValue("<html></html>");
+    const fetchTrackText = vi.fn().mockResolvedValue(
+      JSON.stringify({
+        events: [
+          { tStartMs: 1000, dDurationMs: 2000, segs: [{ utf8: "Hallo DOM" }] },
+        ],
+      }),
+    );
+
+    const controller = new YouTubeSubtitleController({
+      doc: document,
+      win: window,
+      initialSettings: DEFAULT_SETTINGS,
+      onSettingsChange: vi.fn(),
+      fetchPageHtml,
+      fetchTrackText,
+      sendMessage: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          video_id: "domtrack1",
+          gemini_enabled: false,
+          cues: [makeEnrichedCue("Hallo DOM", 1000, 3000)],
+        },
+      } satisfies BackgroundResponse),
+    });
+
+    controller.start();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetchPageHtml).not.toHaveBeenCalled();
+    expect(fetchTrackText).toHaveBeenCalled();
 
     window.history.replaceState({}, "", originalUrl || "/");
     controller.destroy();

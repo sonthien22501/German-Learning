@@ -61,10 +61,66 @@ class GeminiClient:
     def is_enabled(self) -> bool:
         return bool(self._api_key)
 
+    _FALLBACK_MODELS: tuple[str, ...] = (
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+    )
+    _RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+
+    def _endpoint_for(self, model: str) -> str:
+        return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
     def _endpoint(self) -> str:
-        return (
-            f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        return self._endpoint_for(self.model)
+
+    def _candidate_models(self) -> list[str]:
+        return list(dict.fromkeys(m for m in (self.model, *self._FALLBACK_MODELS) if m))
+
+    def _extract_response_text(self, body: dict[str, Any]) -> str:
+        candidates = body.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            return ""
+        content = candidates[0].get("content") if isinstance(candidates[0], dict) else None
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if not isinstance(parts, list):
+            return ""
+        return next(
+            (
+                p["text"]
+                for p in reversed(parts)
+                if isinstance(p, dict) and isinstance(p.get("text"), str) and not p.get("thought")
+            ),
+            "",
         )
+
+    def _post_generate(self, payload: dict[str, Any], timeout: float = 8.0) -> dict[str, Any]:
+        models = self._candidate_models()
+        last_exc: Exception | None = None
+        for idx, model in enumerate(models):
+            is_last = idx == len(models) - 1
+            try:
+                resp = httpx.post(
+                    self._endpoint_for(model),
+                    params={"key": self._api_key},
+                    json=payload,
+                    timeout=timeout,
+                )
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as exc:
+                last_exc = exc
+                status = exc.response.status_code if exc.response is not None else 0
+                if status in self._RETRYABLE_STATUS_CODES and not is_last:
+                    continue
+                raise
+            except httpx.TimeoutException as exc:
+                last_exc = exc
+                if not is_last:
+                    continue
+                raise
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("No Gemini models configured")
 
     def _extract_json_object(self, text: str) -> dict[str, Any] | None:
         cleaned = text.strip()
@@ -98,15 +154,8 @@ class GeminiClient:
             "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
         }
         try:
-            resp = httpx.post(
-                self._endpoint(),
-                params={"key": self._api_key},
-                json=payload,
-                timeout=10.0,
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            body = self._post_generate(payload, timeout=10.0)
+            text = self._extract_response_text(body)
             parsed = self._extract_json_object(text)
             if not parsed:
                 return None
@@ -140,45 +189,43 @@ class GeminiClient:
         chunk_size = 25
         for start in range(0, len(unique_lines), chunk_size):
             chunk = unique_lines[start : start + chunk_size]
+            indexed_chunk = [{"i": idx, "de": line} for idx, line in enumerate(chunk)]
             prompt = (
                 "Translate each German subtitle line into natural English (en) and Vietnamese (vi). "
                 "Return strict JSON only (no markdown) with exact schema: "
-                '{"translations": [{"de": "<exact input line>", "en": "...", "vi": "..."}]}. '
-                "Preserve the exact 'de' string for every input line.\n"
-                f"Lines:\n{json.dumps(chunk, ensure_ascii=False)}"
+                '{"translations": [{"i": 0, "de": "<exact input line>", "en": "...", "vi": "..."}]}. '
+                "Preserve the exact integer 'i' index and 'de' string for every input item.\n"
+                f"Lines:\n{json.dumps(indexed_chunk, ensure_ascii=False)}"
             )
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
             }
             try:
-                resp = httpx.post(
-                    self._endpoint(),
-                    params={"key": self._api_key},
-                    json=payload,
-                    timeout=15.0,
-                )
-                resp.raise_for_status()
-                body = resp.json()
-                text = body["candidates"][0]["content"]["parts"][0]["text"]
+                body = self._post_generate(payload, timeout=8.0)
+                text = self._extract_response_text(body)
                 parsed = self._extract_json_object(text)
                 if not parsed or not isinstance(parsed.get("translations"), list):
                     continue
                 for entry in parsed["translations"]:
                     if not isinstance(entry, dict):
                         continue
+                    raw_i = entry.get("i")
                     de = entry.get("de")
                     en = entry.get("en")
                     vi = entry.get("vi")
                     if (
-                        isinstance(de, str)
-                        and isinstance(en, str)
-                        and isinstance(vi, str)
-                        and de.strip()
-                        and en.strip()
-                        and vi.strip()
+                        isinstance(raw_i, int)
+                        and not isinstance(raw_i, bool)
+                        and 0 <= raw_i < len(chunk)
                     ):
-                        results[de.strip()] = {"en": en.strip(), "vi": vi.strip()}
+                        key = chunk[raw_i]
+                    elif isinstance(de, str) and de.strip():
+                        key = de.strip()
+                    else:
+                        continue
+                    if isinstance(en, str) and isinstance(vi, str) and en.strip() and vi.strip():
+                        results[key] = {"en": en.strip(), "vi": vi.strip()}
             except Exception:
                 continue
 
@@ -209,52 +256,59 @@ class GeminiClient:
         chunk_size = 25
         for start in range(0, len(unique_items), chunk_size):
             chunk = unique_items[start : start + chunk_size]
+            indexed_chunk = [
+                {"i": idx, "source": item["source"], "source_lang": item["source_lang"]}
+                for idx, item in enumerate(chunk)
+            ]
             prompt = (
                 "Translate each subtitle item into natural, idiomatic everyday German (de), "
                 "natural English (en), and natural Vietnamese (vi). "
                 "If source_lang is 'de', keep 'de' identical to 'source'. "
                 "If source_lang is 'en' or 'vi', produce natural, idiomatic everyday German in 'de' "
                 "while keeping the original language accurate. "
+                "Preserve the exact integer 'i' index for every item. "
                 "Return strict JSON only (no markdown) with exact schema: "
-                '{"translations": [{"source": "<exact input>", "de": "<natural idiomatic German>", '
+                '{"translations": [{"i": 0, "source": "<exact input>", "de": "<natural idiomatic German>", '
                 '"en": "<natural English>", "vi": "<natural Vietnamese>"}]}.\n'
-                f"Items:\n{json.dumps(chunk, ensure_ascii=False)}"
+                f"Items:\n{json.dumps(indexed_chunk, ensure_ascii=False)}"
             )
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
             }
             try:
-                resp = httpx.post(
-                    self._endpoint(),
-                    params={"key": self._api_key},
-                    json=payload,
-                    timeout=15.0,
-                )
-                resp.raise_for_status()
-                body = resp.json()
-                text = body["candidates"][0]["content"]["parts"][0]["text"]
+                body = self._post_generate(payload, timeout=8.0)
+                text = self._extract_response_text(body)
                 parsed = self._extract_json_object(text)
                 if not parsed or not isinstance(parsed.get("translations"), list):
                     continue
                 for entry in parsed["translations"]:
                     if not isinstance(entry, dict):
                         continue
+                    raw_i = entry.get("i")
                     source = entry.get("source")
                     de = entry.get("de")
                     en = entry.get("en")
                     vi = entry.get("vi")
                     if (
-                        isinstance(source, str)
-                        and isinstance(de, str)
+                        isinstance(raw_i, int)
+                        and not isinstance(raw_i, bool)
+                        and 0 <= raw_i < len(chunk)
+                    ):
+                        key = chunk[raw_i]["source"]
+                    elif isinstance(source, str) and source.strip():
+                        key = source.strip()
+                    else:
+                        continue
+                    if (
+                        isinstance(de, str)
                         and isinstance(en, str)
                         and isinstance(vi, str)
-                        and source.strip()
                         and de.strip()
                         and en.strip()
                         and vi.strip()
                     ):
-                        results[source.strip()] = {
+                        results[key] = {
                             "de": de.strip(),
                             "en": en.strip(),
                             "vi": vi.strip(),
@@ -314,15 +368,8 @@ class GeminiClient:
             "other",
         }
         try:
-            resp = httpx.post(
-                self._endpoint(),
-                params={"key": self._api_key},
-                json=payload,
-                timeout=12.0,
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            body = self._post_generate(payload, timeout=12.0)
+            text = self._extract_response_text(body)
             parsed = self._extract_json_object(text)
             if not parsed:
                 return None
@@ -381,15 +428,8 @@ class GeminiClient:
         }
         valid_pos = {"noun", "verb", "adjective", "adverb"}
         try:
-            resp = httpx.post(
-                self._endpoint(),
-                params={"key": self._api_key},
-                json=payload,
-                timeout=20.0,
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            body = self._post_generate(payload, timeout=20.0)
+            text = self._extract_response_text(body)
             parsed = self._extract_json_object(text)
             if not parsed or not isinstance(parsed.get("words"), list):
                 return None
@@ -459,15 +499,8 @@ class GeminiClient:
             "generationConfig": {"temperature": 0.0},
         }
         try:
-            resp = httpx.post(
-                self._endpoint(),
-                params={"key": self._api_key},
-                json=payload,
-                timeout=15.0,
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            body = self._post_generate(payload, timeout=15.0)
+            text = self._extract_response_text(body)
             return text.strip() or None
         except Exception:
             return None
@@ -511,15 +544,8 @@ class GeminiClient:
             },
         }
         try:
-            resp = httpx.post(
-                self._endpoint(),
-                params={"key": self._api_key},
-                json=payload,
-                timeout=45.0,
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            body = self._post_generate(payload, timeout=45.0)
+            text = self._extract_response_text(body)
             parsed = self._extract_json_object(text)
             if not parsed:
                 return None

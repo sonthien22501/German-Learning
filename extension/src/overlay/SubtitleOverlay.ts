@@ -1151,16 +1151,26 @@ export class SubtitleOverlay {
   private appendCueContent(container: HTMLElement, cue: EnrichedCue): boolean {
     const needsGemini =
       cue.translation_source === "needs_gemini" && !cue.text_de.trim();
+    const translating =
+      cue.translation_source === "translation_unavailable" &&
+      !cue.text_de.trim();
     const hasDE = this.settings.showDE && Boolean(cue.text_de.trim());
     const hasVI = this.settings.showVI && Boolean(cue.text_vi.trim());
     const hasEN = this.settings.showEN && Boolean(cue.text_en.trim());
-    if (!hasDE && !hasVI && !hasEN && !needsGemini) return false;
+    if (!hasDE && !hasVI && !hasEN && !needsGemini && !translating) {
+      return false;
+    }
 
     if (needsGemini) {
       const hint = document.createElement("p");
       hint.className = "dc-empty-hint";
       hint.textContent =
         "German translation needs Gemini API key enabled in Local Brain";
+      container.appendChild(hint);
+    } else if (translating) {
+      const hint = document.createElement("p");
+      hint.className = "dc-empty-hint";
+      hint.textContent = "Translating...";
       container.appendChild(hint);
     }
 

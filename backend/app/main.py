@@ -15,6 +15,11 @@ from pydantic import BaseModel, Field
 
 from app.db import get_connection, init_db, seed_database
 from app.nlp.german_tagger import annotate_german_text
+from app.services.encounter_service import (
+    list_encountered_words,
+    record_word_encounter,
+    record_word_encounters,
+)
 from app.services.exam_service import start_exam, submit_exam
 from app.services.exercise_engine import get_next_exercise, submit_exercise
 from app.services.gemini_client import GeminiClient
@@ -188,6 +193,12 @@ class VocabExpandRequest(BaseModel):
     count: int = Field(default=15, ge=1, le=20)
 
 
+class VocabEncounterRequest(BaseModel):
+    vocab_ids: list[str] = Field(default_factory=list)
+    words: list[dict[str, Any]] = Field(default_factory=list)
+    source: str = "learn"
+
+
 class TextbookIngestRequest(BaseModel):
     start_page: int | None = Field(default=None, ge=1)
     end_page: int | None = Field(default=None, ge=1)
@@ -339,7 +350,7 @@ def api_lookup(payload: WordLookupRequest) -> dict[str, Any]:
     gemini = GeminiClient()
     with _open_db() as conn:
         try:
-            return lookup_word(
+            result = lookup_word(
                 conn,
                 word=payload.word,
                 sentence_de=payload.sentence_de,
@@ -347,6 +358,21 @@ def api_lookup(payload: WordLookupRequest) -> dict[str, Any]:
                 sentence_vi=payload.sentence_vi,
                 gemini=gemini,
             )
+            if (result.get("en") or "").strip() or (result.get("vi") or "").strip():
+                record_word_encounter(
+                    conn,
+                    lemma=result.get("lemma") or payload.word,
+                    article=result.get("article") or "",
+                    plural=result.get("plural") or "",
+                    pos=result.get("pos") or "",
+                    en=result.get("en") or "",
+                    vi=result.get("vi") or "",
+                    example_de=payload.sentence_de,
+                    example_en=payload.sentence_en,
+                    example_vi=payload.sentence_vi,
+                    source="lookup",
+                )
+            return result
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -397,9 +423,52 @@ def api_immersion_promote(payload: ImmersionPromoteRequest) -> dict[str, Any]:
 def api_vocab_save(payload: SaveVocabRequest) -> dict[str, Any]:
     with _open_db() as conn:
         try:
-            return save_vocab_item(conn, payload.model_dump())
+            result = save_vocab_item(conn, payload.model_dump())
+            record_word_encounter(
+                conn,
+                vocab_id=result.get("vocab_id"),
+                lemma=result.get("lemma") or "",
+                article=result.get("article") or "",
+                plural=result.get("plural") or "",
+                stage_code=result.get("stage_code") or "A1.1",
+                en=result.get("en") or "",
+                vi=result.get("vi") or "",
+                example_de=result.get("example_de") or "",
+                example_en=result.get("example_en") or "",
+                example_vi=result.get("example_vi") or "",
+                source="saved",
+            )
+            return result
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/vocab/encounter")
+def api_vocab_encounter(payload: VocabEncounterRequest) -> dict[str, Any]:
+    with _open_db() as conn:
+        return record_word_encounters(
+            conn,
+            vocab_ids=payload.vocab_ids,
+            words=payload.words,
+            source=payload.source or "learn",
+        )
+
+
+@app.get("/api/vocab/encountered")
+def api_vocab_encountered(
+    search: str = Query(default=""),
+    filter_mode: str = Query(default="all", alias="filter"),
+    stage: str = Query(default=""),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict[str, Any]:
+    with _open_db() as conn:
+        return list_encountered_words(
+            conn,
+            search=search,
+            filter_mode=filter_mode,
+            stage=stage,
+            limit=limit,
+        )
 
 
 @app.post("/api/vocab/expand")
@@ -564,6 +633,7 @@ def api_daemon_ticker() -> dict[str, Any]:
             "UPDATE daemon_state SET ticker_index = ?, updated_at = ? WHERE id = 1",
             (next_idx, datetime.now(timezone.utc).isoformat()),
         )
+        record_word_encounter(conn, vocab_id=item["id"], source="ticker", commit=False)
         conn.commit()
         tip_payload: dict[str, Any] | None = None
         try:
